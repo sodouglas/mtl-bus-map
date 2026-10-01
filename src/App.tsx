@@ -1,76 +1,126 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import "./App.css";
-import type { RouteData, SelectedLocation, NearestStop } from "./types";
+import type {
+  FieldTarget,
+  LocateState,
+  NearestStop,
+  RouteData,
+  SelectedLocation,
+} from "./types";
 import type { CityConfig } from "./cityConfig";
 import { CITY_LIST, DEFAULT_CITY } from "./cityConfig";
-import { RouteList } from "./components/RouteList";
-import { SelectedIsland } from "./components/SelectedIsland";
+import { BrowsePanel } from "./components/BrowsePanel";
+import { LocateCard } from "./components/LocateCard";
+import { LocationForm } from "./components/LocationForm";
 import { MapView } from "./components/MapView";
-import { LocationSearchPair } from "./components/LocationSearchPair";
-import { RadiusControl } from "./components/RadiusControl";
-import { distanceToPolyline, findClosestStop } from "./geometry";
-import { reverseGeocode } from "./geocoding";
+import type { MapFit } from "./components/MapView";
+import { ModeSwitch } from "./components/ModeSwitch";
+import type { PanelMode } from "./components/ModeSwitch";
+import { PlanPanel } from "./components/PlanPanel";
 import { WelcomeModal } from "./components/WelcomeModal";
+import { reverseGeocode } from "./geocoding";
+import { LocateError, requestPosition } from "./geolocation";
+import type { Position } from "./geolocation";
+import {
+  DEFAULT_WALK,
+  FEW_RESULTS,
+  planMatches,
+  routeDistances,
+  shortName,
+  suggestWiden,
+} from "./planning";
+import type { PlanInput } from "./planning";
+import { assignRouteColors } from "./routeColors";
 import { WELCOME_DISMISSED_KEY } from "./welcomeSlides";
 
-const DEFAULT_RADIUS = 200;
+const MOBILE_QUERY = "(max-width: 767px)";
 
-const SELECTION_PALETTE = [
-  "#E63946",
-  "#2A9D8F",
-  "#7B2FF7",
-  "#FF006E",
-  "#06D6A0",
-  "#3A86FF",
-  "#FB5607",
-  "#8338EC",
-  "#00BBF9",
-  "#F72585",
-  "#1D3557",
-  "#FF4CC3",
-];
+function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+/** Bounds that contain every point, padded by `meters` on each side. */
+function boundsAround(
+  points: { lat: number; lng: number }[],
+  meters: number,
+): MapFit["bounds"] {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const p of points) {
+    const dLat = meters / 111_320;
+    const dLng = meters / (111_320 * Math.cos((p.lat * Math.PI) / 180));
+    minLat = Math.min(minLat, p.lat - dLat);
+    maxLat = Math.max(maxLat, p.lat + dLat);
+    minLng = Math.min(minLng, p.lng - dLng);
+    maxLng = Math.max(maxLng, p.lng + dLng);
+  }
+  return [
+    [minLat, minLng],
+    [maxLat, maxLng],
+  ];
+}
 
 export default function App() {
   const [city, setCity] = useState<CityConfig>(DEFAULT_CITY);
   const [routes, setRoutes] = useState<RouteData[]>([]);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [mode, setMode] = useState<PanelMode>("plan");
   const [origin, setOrigin] = useState<SelectedLocation | null>(null);
   const [destination, setDestination] = useState<SelectedLocation | null>(null);
-  const [originRadius, setOriginRadius] = useState(DEFAULT_RADIUS);
-  const [destinationRadius, setDestinationRadius] = useState(DEFAULT_RADIUS);
-  const [showStops, setShowStops] = useState(false);
-  const [enabledModes, setEnabledModes] = useState<Set<string>>(
-    new Set(city.routeTypes),
-  );
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [pinModeActive, setPinModeActive] = useState(false);
-  const [pinTarget, setPinTarget] = useState<"origin" | "destination">(
-    "origin",
-  );
+  const [originRadius, setOriginRadius] = useState(DEFAULT_WALK);
+  const [destinationRadius, setDestinationRadius] = useState(DEFAULT_WALK);
+  const [separateRadii, setSeparateRadii] = useState(false);
+  const [nearOnly, setNearOnly] = useState<FieldTarget | null>(null);
+  const [focusedRouteId, setFocusedRouteId] = useState<string | null>(null);
+  const [editingInputs, setEditingInputs] = useState(false);
+
+  const [browseIds, setBrowseIds] = useState<Set<string>>(new Set());
   const [highlightedRouteIds, setHighlightedRouteIds] = useState<Set<string>>(
     new Set(),
   );
-  const [badgeBlink, setBadgeBlink] = useState<"found" | "empty" | null>(null);
-  const [collapsedRadiusOpen, setCollapsedRadiusOpen] = useState(false);
-  const [islandOpen, setIslandOpen] = useState(false);
+  const [showStops, setShowStops] = useState(false);
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [pinModeActive, setPinModeActive] = useState(false);
+  const [pinTarget, setPinTarget] = useState<FieldTarget>("origin");
+  const [locate, setLocate] = useState<LocateState | null>(null);
+  const [locatePrompt, setLocatePrompt] = useState<Position | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [mapFocus, setMapFocus] = useState<{
     token: number;
     lat: number;
     lng: number;
   } | null>(null);
-  const [userLocation, setUserLocation] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
-  const blinkTimer = useRef<ReturnType<typeof setTimeout>>(null);
-  const sidebarRef = useRef<HTMLElement | null>(null);
-  const [mobileSidebarStackPx, setMobileSidebarStackPx] = useState<
-    number | null
-  >(null);
+  const [mapFit, setMapFit] = useState<MapFit | null>(null);
+  const [userLocation, setUserLocation] = useState<Position | null>(null);
 
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const locateToken = useRef(0);
+  const fitToken = useRef(0);
+  const pointTokens = useRef<Record<FieldTarget, number>>({
+    origin: 0,
+    destination: 0,
+  });
+
+  // ---- data loading ----
   useEffect(() => {
     const controller = new AbortController();
     fetch(`${import.meta.env.BASE_URL}${city.dataFile}`, {
@@ -105,31 +155,371 @@ export default function App() {
     });
   }, [loading, error]);
 
-  const [isMobile, setIsMobile] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 767px)").matches,
+  // ---- derived plan data ----
+  const modeRoutes = useMemo(
+    () => routes.filter((r) => city.routeTypes.includes(r.routeType)),
+    [routes, city],
+  );
+  const dOrigin = useMemo(() => routeDistances(modeRoutes, origin), [modeRoutes, origin]);
+  const dDest = useMemo(() => routeDistances(modeRoutes, destination), [modeRoutes, destination]);
+
+  const effOrigin = nearOnly === "destination" ? null : origin;
+  const effDest = nearOnly === "origin" ? null : destination;
+
+  const planInput = useMemo<PlanInput>(
+    () => ({
+      routes: modeRoutes,
+      origin: effOrigin,
+      destination: effDest,
+      dOrigin,
+      dDest,
+    }),
+    [modeRoutes, effOrigin, effDest, dOrigin, dDest],
   );
 
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)");
-    const apply = () => setIsMobile(mq.matches);
-    apply();
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", apply);
-      return () => mq.removeEventListener("change", apply);
-    }
-    mq.addListener(apply);
-    return () => mq.removeListener(apply);
-  }, []);
+  const matches = useMemo(
+    () => planMatches(planInput, originRadius, destinationRadius),
+    [planInput, originRadius, destinationRadius],
+  );
 
-  function dismissWelcome() {
-    try {
-      localStorage.setItem(WELCOME_DISMISSED_KEY, "1");
-    } catch {
-      /* private mode */
+  const widen = useMemo(() => {
+    if (!effOrigin && !effDest) return null;
+    if (matches.length >= FEW_RESULTS) return null;
+    return suggestWiden(planInput, originRadius, destinationRadius, matches.length);
+  }, [planInput, effOrigin, effDest, matches.length, originRadius, destinationRadius]);
+
+  const nearCounts = useMemo(() => {
+    if (!(origin && destination) || nearOnly || matches.length > 0) {
+      return { origin: 0, destination: 0 };
     }
-    setWelcomeOpen(false);
+    const base = { routes: modeRoutes, dOrigin, dDest };
+    return {
+      origin: planMatches({ ...base, origin, destination: null }, originRadius, destinationRadius).length,
+      destination: planMatches({ ...base, origin: null, destination }, originRadius, destinationRadius).length,
+    };
+  }, [origin, destination, nearOnly, matches.length, modeRoutes, dOrigin, dDest, originRadius, destinationRadius]);
+
+  const focusedMatch = useMemo(
+    () => (focusedRouteId ? (matches.find((m) => m.route.id === focusedRouteId) ?? null) : null),
+    [matches, focusedRouteId],
+  );
+
+  // ---- what the map shows ----
+  const selectedRoutes = useMemo(
+    () =>
+      mode === "plan"
+        ? matches.map((m) => m.route)
+        : modeRoutes.filter((r) => browseIds.has(r.id)),
+    [mode, matches, modeRoutes, browseIds],
+  );
+  const colorMap = useMemo(() => assignRouteColors(selectedRoutes), [selectedRoutes]);
+
+  const mapHighlight = useMemo(
+    () =>
+      mode === "plan" && focusedMatch
+        ? new Set([focusedMatch.route.id])
+        : highlightedRouteIds,
+    [mode, focusedMatch, highlightedRouteIds],
+  );
+
+  const stopRoutes = useMemo(
+    () =>
+      showStops
+        ? selectedRoutes
+        : mode === "plan" && focusedMatch
+          ? [focusedMatch.route]
+          : [],
+    [showStops, selectedRoutes, mode, focusedMatch],
+  );
+
+  const nearestStops = useMemo<NearestStop[]>(() => {
+    if (mode !== "plan") return [];
+    const list = focusedMatch ? [focusedMatch] : matches;
+    const out: NearestStop[] = [];
+    for (const m of list) {
+      const color = colorMap.get(m.route.id) ?? m.route.color;
+      if (m.boardStop) {
+        out.push({
+          routeNumber: m.route.routeNumber,
+          stopName: m.boardStop.name,
+          lat: m.boardStop.lat,
+          lng: m.boardStop.lng,
+          color,
+          endpoint: effOrigin ? "origin" : "destination",
+        });
+      }
+      if (m.exitStop) {
+        out.push({
+          routeNumber: m.route.routeNumber,
+          stopName: m.exitStop.name,
+          lat: m.exitStop.lat,
+          lng: m.exitStop.lng,
+          color,
+          endpoint: "destination",
+        });
+      }
+    }
+    return out;
+  }, [mode, matches, focusedMatch, colorMap, effOrigin]);
+
+  const agencyCount = new Set(matches.map((m) => m.route.agency).filter(Boolean)).size;
+
+  // ---- map helpers ----
+  function requestMapFocus(lat: number, lng: number) {
+    setMapFocus((prev) => ({ token: (prev?.token ?? 0) + 1, lat, lng }));
+  }
+
+  function requestFit(points: { lat: number; lng: number }[], meters: number) {
+    if (points.length === 0) return;
+    setMapFit({ token: ++fitToken.current, bounds: boundsAround(points, meters) });
+  }
+
+  function fitTrip(o: SelectedLocation, d: SelectedLocation) {
+    requestFit([o, d], Math.max(originRadius, destinationRadius) + 60);
+  }
+
+  // ---- keyboard ----
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (pinModeActive) {
+        setPinModeActive(false);
+        if (isMobile) setSidebarOpen(true);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pinModeActive, isMobile]);
+
+  // ---- locations ----
+  function resetResultsView() {
+    setNearOnly(null);
+    setFocusedRouteId(null);
+    setHighlightedRouteIds(new Set());
+  }
+
+  function setPoint(
+    target: FieldTarget,
+    loc: SelectedLocation,
+    opts: { focus?: boolean; fit?: boolean } = {},
+  ) {
+    const { focus = true, fit = true } = opts;
+    if (target === "origin") setOrigin(loc);
+    else setDestination(loc);
+    resetResultsView();
+    setLocate((prev) => (prev?.target === target ? null : prev));
+    const other = target === "origin" ? destination : origin;
+    if (other) {
+      setEditingInputs(false);
+      if (fit) {
+        if (target === "origin") fitTrip(loc, other);
+        else fitTrip(other, loc);
+      }
+    } else if (focus) {
+      requestMapFocus(loc.lat, loc.lng);
+    }
+  }
+
+  /** Looks up an address for a point and updates its name when it comes back. */
+  function refineName(target: FieldTarget, loc: SelectedLocation) {
+    const token = ++pointTokens.current[target];
+    reverseGeocode(loc.lat, loc.lng).then((name) => {
+      if (token !== pointTokens.current[target] || name === "Pinned location") return;
+      const update = (prev: SelectedLocation | null) => {
+        if (!prev || prev.lat !== loc.lat || prev.lng !== loc.lng) return prev;
+        if (prev.kind === "current") {
+          return { ...prev, subtitle: `Near ${shortName(name)} · ±${prev.accuracy ?? 0} m` };
+        }
+        return { ...prev, displayName: name };
+      };
+      if (target === "origin") setOrigin(update);
+      else setDestination(update);
+    });
+  }
+
+  function handleSelect(target: FieldTarget, loc: SelectedLocation) {
+    pointTokens.current[target]++;
+    setPoint(target, loc);
+  }
+
+  function handleClear(target: FieldTarget) {
+    pointTokens.current[target]++;
+    if (target === "origin") setOrigin(null);
+    else setDestination(null);
+    resetResultsView();
+  }
+
+  function handleClearAll() {
+    pointTokens.current.origin++;
+    pointTokens.current.destination++;
+    setOrigin(null);
+    setDestination(null);
+    resetResultsView();
+    setLocate(null);
+    setEditingInputs(false);
+  }
+
+  function handleSwap() {
+    pointTokens.current.origin++;
+    pointTokens.current.destination++;
+    setOrigin(destination);
+    setDestination(origin);
+    setOriginRadius(destinationRadius);
+    setDestinationRadius(originRadius);
+    resetResultsView();
+    if (origin && destination) fitTrip(destination, origin);
+  }
+
+  function applyCurrent(target: FieldTarget, pos: Position) {
+    const loc: SelectedLocation = {
+      displayName: "Current location",
+      lat: pos.lat,
+      lng: pos.lng,
+      kind: "current",
+      accuracy: pos.accuracy,
+      subtitle: `±${pos.accuracy} m`,
+    };
+    setUserLocation(pos);
+    setPoint(target, loc);
+    refineName(target, loc);
+  }
+
+  function handleUseMyLocation(target: FieldTarget) {
+    const token = ++locateToken.current;
+    setPinModeActive(false);
+    setLocatePrompt(null);
+    setLocate({ target, status: "loading" });
+    requestPosition()
+      .then((pos) => {
+        if (token !== locateToken.current) return;
+        applyCurrent(target, pos);
+      })
+      .catch((err: unknown) => {
+        if (token !== locateToken.current) return;
+        const reason = err instanceof LocateError ? err.reason : "unavailable";
+        setLocate({ target, status: "error", reason });
+      });
+  }
+
+  function handleCancelLocate() {
+    locateToken.current++;
+    setLocate(null);
+  }
+
+  function handleChooseOnMap(target: FieldTarget) {
+    locateToken.current++;
+    setLocate(null);
+    setLocatePrompt(null);
+    setPinTarget(target);
+    setPinModeActive(true);
+    if (isMobile) setSidebarOpen(false);
+  }
+
+  function handleCancelPick() {
+    setPinModeActive(false);
+    if (isMobile) setSidebarOpen(true);
+  }
+
+  function handlePinConfirm(lat: number, lng: number) {
+    const loc: SelectedLocation = { displayName: "Pinned location", lat, lng, kind: "pin" };
+    setPinModeActive(false);
+    if (isMobile) setSidebarOpen(true);
+    setPoint(pinTarget, loc);
+    refineName(pinTarget, loc);
+  }
+
+  function handleMovePoint(target: FieldTarget, lat: number, lng: number) {
+    const loc: SelectedLocation = { displayName: "Pinned location", lat, lng, kind: "pin" };
+    setPoint(target, loc, { focus: false, fit: false });
+    refineName(target, loc);
+  }
+
+  function handleUserLocation(lat: number, lng: number, accuracy: number) {
+    const pos = { lat, lng, accuracy };
+    setUserLocation(pos);
+    setLocatePrompt(pos);
+  }
+
+  function handleLocatePromptUse(target: FieldTarget) {
+    if (!locatePrompt) return;
+    applyCurrent(target, locatePrompt);
+    setLocatePrompt(null);
+    if (mode !== "plan") handleModeChange("plan");
+  }
+
+  // ---- radii ----
+  function handleWiden(radius: number) {
+    setOriginRadius(radius);
+    setDestinationRadius(radius);
+    setSeparateRadii(false);
+  }
+
+  // ---- routes ----
+  function handleFocusRoute(id: string | null) {
+    setFocusedRouteId(id);
+    setHighlightedRouteIds(new Set());
+    if (id) {
+      const m = matches.find((x) => x.route.id === id);
+      if (!m) return;
+      const pts: { lat: number; lng: number }[] = [];
+      if (effOrigin) pts.push(effOrigin);
+      if (effDest) pts.push(effDest);
+      if (m.boardStop) pts.push(m.boardStop);
+      if (m.exitStop) pts.push(m.exitStop);
+      requestFit(pts, 80);
+    } else if (origin && destination && !nearOnly) {
+      fitTrip(origin, destination);
+    }
+  }
+
+  function handleNearOnly(target: FieldTarget | null) {
+    setNearOnly(target);
+    setFocusedRouteId(null);
+    const loc = target === "origin" ? origin : target === "destination" ? destination : null;
+    if (loc) requestFit([loc], Math.max(originRadius, destinationRadius) + 200);
+    else if (origin && destination) fitTrip(origin, destination);
+  }
+
+  function handleToggleBrowse(id: string) {
+    if (!browseIds.has(id)) {
+      const route = modeRoutes.find((r) => r.id === id);
+      if (route && route.path.length > 0) {
+        const step = Math.max(1, Math.floor(route.path.length / 40));
+        const pts = route.path
+          .filter((_, i) => i % step === 0)
+          .map(([lat, lng]) => ({ lat, lng }));
+        requestFit(pts, 0);
+      }
+    }
+    setBrowseIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function handleMapHighlight(id: string | null) {
+    if (mode === "plan") {
+      if (id) handleFocusRoute(id);
+      return;
+    }
+    setHighlightedRouteIds((prev) => {
+      if (id === null) return new Set();
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function handleModeChange(next: PanelMode) {
+    setMode(next);
+    setFocusedRouteId(null);
+    setHighlightedRouteIds(new Set());
+    setPinModeActive(false);
+    setLocate(null);
+    if (next === "plan" && origin && destination && !nearOnly) fitTrip(origin, destination);
   }
 
   function handleCityChange(next: CityConfig) {
@@ -138,203 +528,27 @@ export default function App() {
     setError(null);
     setCity(next);
     setRoutes([]);
-    setSelectedIds(new Set());
+    setBrowseIds(new Set());
     setOrigin(null);
     setDestination(null);
-    setHighlightedRouteIds(new Set());
-    setEnabledModes(new Set(next.routeTypes));
+    resetResultsView();
     setPinModeActive(false);
     setShowStops(false);
     setMapFocus(null);
+    setMapFit(null);
     setUserLocation(null);
+    setLocate(null);
+    setLocatePrompt(null);
+    setEditingInputs(false);
   }
 
-  function requestMapFocus(lat: number, lng: number) {
-    setMapFocus((prev) => ({
-      token: (prev?.token ?? 0) + 1,
-      lat,
-      lng,
-    }));
-  }
-
-  useEffect(() => {
-    if (!pinModeActive) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setPinModeActive(false);
+  function dismissWelcome() {
+    try {
+      localStorage.setItem(WELCOME_DISMISSED_KEY, "1");
+    } catch {
+      /* private mode */
     }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [pinModeActive]);
-
-  const islandAboveExpandedSheet =
-    sidebarOpen && islandOpen && selectedIds.size > 0;
-
-  useLayoutEffect(() => {
-    const el = sidebarRef.current;
-    const mq = window.matchMedia("(max-width: 767px)");
-    const needStack = mq.matches && islandAboveExpandedSheet;
-
-    if (!needStack || !el) {
-      setMobileSidebarStackPx(null);
-      return;
-    }
-
-    const apply = () => setMobileSidebarStackPx(el.offsetHeight);
-
-    apply();
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-
-    const onResize = () => {
-      if (!window.matchMedia("(max-width: 767px)").matches) {
-        setMobileSidebarStackPx(null);
-        return;
-      }
-      apply();
-    };
-    window.addEventListener("resize", onResize);
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onResize);
-    } else {
-      mq.addListener(onResize);
-    }
-
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", onResize);
-      if (typeof mq.removeEventListener === "function") {
-        mq.removeEventListener("change", onResize);
-      } else {
-        mq.removeListener(onResize);
-      }
-    };
-  }, [islandAboveExpandedSheet]);
-
-  function recomputeSelection(
-    orig: SelectedLocation | null,
-    dest: SelectedLocation | null,
-    origRadius: number,
-    destRadius: number,
-  ) {
-    if (!orig && !dest) {
-      setSelectedIds(new Set());
-      return;
-    }
-
-    let matchingIds: Set<string>;
-
-    if (orig && dest) {
-      const nearOrigin = new Set(
-        routes
-          .filter(
-            (r) => distanceToPolyline(orig.lat, orig.lng, r.path) <= origRadius,
-          )
-          .map((r) => r.id),
-      );
-      matchingIds = new Set(
-        routes
-          .filter(
-            (r) =>
-              nearOrigin.has(r.id) &&
-              distanceToPolyline(dest.lat, dest.lng, r.path) <= destRadius,
-          )
-          .map((r) => r.id),
-      );
-    } else {
-      const loc = orig ?? dest!;
-      const rad = orig ? origRadius : destRadius;
-      matchingIds = new Set(
-        routes
-          .filter((r) => distanceToPolyline(loc.lat, loc.lng, r.path) <= rad)
-          .map((r) => r.id),
-      );
-    }
-
-    setSelectedIds(matchingIds);
-
-    if (blinkTimer.current) clearTimeout(blinkTimer.current);
-    setBadgeBlink(matchingIds.size > 0 ? "found" : "empty");
-    blinkTimer.current = setTimeout(() => setBadgeBlink(null), 1200);
-  }
-
-  function handleToggle(id: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }
-
-  function handleHighlightRoute(id: string | null) {
-    if (id === null) {
-      setHighlightedRouteIds(new Set());
-    } else {
-      setHighlightedRouteIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    }
-  }
-
-  function handleClearAll() {
-    setSelectedIds(new Set());
-    setOrigin(null);
-    setDestination(null);
-  }
-
-  function handleOriginSelect(location: SelectedLocation) {
-    setOrigin(location);
-    recomputeSelection(location, destination, originRadius, destinationRadius);
-    setPinModeActive(false);
-    requestMapFocus(location.lat, location.lng);
-  }
-
-  function handleOriginClear() {
-    setOrigin(null);
-    recomputeSelection(null, destination, originRadius, destinationRadius);
-  }
-
-  function handleDestinationSelect(location: SelectedLocation) {
-    setDestination(location);
-    recomputeSelection(origin, location, originRadius, destinationRadius);
-    setPinModeActive(false);
-    requestMapFocus(location.lat, location.lng);
-  }
-
-  function handleDestinationClear() {
-    setDestination(null);
-    recomputeSelection(origin, null, originRadius, destinationRadius);
-  }
-
-  function handleOriginRadiusChange(r: number) {
-    setOriginRadius(r);
-    recomputeSelection(origin, destination, r, destinationRadius);
-  }
-
-  function handleDestinationRadiusChange(r: number) {
-    setDestinationRadius(r);
-    recomputeSelection(origin, destination, originRadius, r);
-  }
-
-  async function handlePinConfirm(lat: number, lng: number) {
-    const target = pinTarget;
-    const name = await reverseGeocode(lat, lng);
-    const location: SelectedLocation = { displayName: name, lat, lng };
-    if (target === "destination") {
-      handleDestinationSelect(location);
-    } else {
-      handleOriginSelect(location);
-    }
-  }
-
-  function handlePinCancel() {
-    setPinModeActive(false);
+    setWelcomeOpen(false);
   }
 
   if (loading) {
@@ -353,100 +567,48 @@ export default function App() {
     );
   }
 
-  const visibleRoutes = routes.filter((r) => enabledModes.has(r.routeType));
-
-  const colorMap = new Map<string, string>();
-  let paletteIndex = 0;
-  for (const id of selectedIds) {
-    const route = routes.find((r) => r.id === id);
-    if (route?.routeType === "metro") continue;
-    colorMap.set(
-      id,
-      SELECTION_PALETTE[paletteIndex % SELECTION_PALETTE.length],
-    );
-    paletteIndex++;
-  }
-
-  const selectedRoutes = visibleRoutes.filter((r) => selectedIds.has(r.id));
-  const hasBothEndpoints = origin !== null && destination !== null;
-
-  const nearestStops: NearestStop[] = [];
-  for (const route of selectedRoutes) {
-    if (!route.stops || route.stops.length === 0) continue;
-    const routeColor = colorMap.get(route.id) ?? route.color;
-
-    if (origin) {
-      const idx = findClosestStop(origin.lat, origin.lng, route.stops);
-      const stop = route.stops[idx];
-      nearestStops.push({
-        routeNumber: route.routeNumber,
-        stopName: stop.name,
-        lat: stop.lat,
-        lng: stop.lng,
-        color: routeColor,
-        endpoint: "origin",
-      });
-    }
-
-    if (destination) {
-      const idx = findClosestStop(
-        destination.lat,
-        destination.lng,
-        route.stops,
-      );
-      const stop = route.stops[idx];
-      nearestStops.push({
-        routeNumber: route.routeNumber,
-        stopName: stop.name,
-        lat: stop.lat,
-        lng: stop.lng,
-        color: routeColor,
-        endpoint: "destination",
-      });
-    }
-  }
+  const planActive = mode === "plan";
+  const routeCount = selectedRoutes.length;
+  const pickLabel = pinTarget === "origin" ? "start point" : "destination";
 
   return (
     <div className="app">
       <div
-        className={`map-wrapper${pinModeActive ? " map-wrapper--pin-mode" : ""}`}
+        className={`map-wrapper${pinModeActive ? ` map-wrapper--pin-mode map-wrapper--pick-${pinTarget}` : ""}`}
       >
         <MapView
           key={city.id}
           selectedRoutes={selectedRoutes}
+          stopRoutes={stopRoutes}
           colorMap={colorMap}
-          highlightedRouteIds={highlightedRouteIds}
-          onHighlightRoute={handleHighlightRoute}
-          origin={origin}
-          destination={destination}
+          highlightedRouteIds={mapHighlight}
+          onHighlightRoute={handleMapHighlight}
+          origin={planActive ? origin : null}
+          destination={planActive ? destination : null}
           originRadius={originRadius}
           destinationRadius={destinationRadius}
           nearestStops={nearestStops}
-          showStops={showStops}
           pinModeActive={pinModeActive}
-          pinStyle={window.innerWidth < 768 ? "center" : "click"}
+          pinTarget={pinTarget}
+          pinStyle={isMobile ? "center" : "click"}
           onPinConfirm={handlePinConfirm}
-          onPinCancel={handlePinCancel}
+          onPinCancel={handleCancelPick}
+          onMovePoint={handleMovePoint}
           center={city.center}
           defaultZoom={city.defaultZoom}
           sidebarOpen={sidebarOpen}
           mapFocus={mapFocus}
+          fit={mapFit}
           userLocation={userLocation}
-          onUserLocation={(lat, lng) => setUserLocation({ lat, lng })}
+          onUserLocation={handleUserLocation}
         />
       </div>
-      <aside
-        ref={sidebarRef}
-        className={`sidebar${sidebarOpen ? "" : " sidebar--minimized"}`}
-      >
+
+      <aside className={`sidebar${sidebarOpen ? "" : " sidebar--minimized"}`}>
         <div className="sidebar-header">
           <button
             className="sidebar-toggle"
-            onClick={() => {
-              setSidebarOpen((v) => !v);
-              setCollapsedRadiusOpen(false);
-              setIslandOpen(false);
-            }}
+            onClick={() => setSidebarOpen((v) => !v)}
             aria-label={sidebarOpen ? "Minimize panel" : "Expand panel"}
             title={sidebarOpen ? "Minimize panel" : "Expand panel"}
           >
@@ -464,22 +626,9 @@ export default function App() {
             </svg>
           </button>
           <span
-            className={`sidebar-badge-count${selectedIds.size > 0 ? " sidebar-badge-count--has-selection" : ""}${badgeBlink === "found" ? " badge-blink-found" : badgeBlink === "empty" ? " badge-blink-empty" : ""}${selectedIds.size > 0 ? " sidebar-badge-count--clickable" : ""}${islandOpen && selectedIds.size > 0 ? " sidebar-badge-count--active" : ""}`}
-            onClick={
-              selectedIds.size > 0
-                ? () => {
-                    if (!isMobile) return;
-                    if (islandOpen && !sidebarOpen) {
-                      setIslandOpen(false);
-                    } else {
-                      setSidebarOpen(false);
-                      setIslandOpen(true);
-                    }
-                  }
-                : undefined
-            }
+            className={`sidebar-badge-count${routeCount > 0 ? " sidebar-badge-count--has-selection" : ""}`}
           >
-            {`${selectedIds.size} route${selectedIds.size !== 1 ? "s" : ""}`}
+            {`${routeCount} route${routeCount !== 1 ? "s" : ""}`}
           </span>
           <div className="city-switcher">
             {CITY_LIST.map((c) => (
@@ -507,168 +656,89 @@ export default function App() {
               />
             </button>
           )}
-          {!sidebarOpen && (
-            <>
-              <button
-                className={`collapsed-pin-btn${pinModeActive ? " collapsed-pin-btn--active" : ""}`}
-                onClick={() => {
-                  if (pinModeActive) {
-                    setPinModeActive(false);
-                  } else {
-                    setPinTarget("origin");
-                    setPinModeActive(true);
-                  }
-                }}
-                title={pinModeActive ? "Cancel pin" : "Drop a pin"}
-                aria-label={
-                  pinModeActive ? "Cancel pin" : "Drop a pin on the map"
-                }
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
-                  <circle cx="12" cy="9" r="2.5" />
-                </svg>
-              </button>
-              <div className="collapsed-radius-wrapper">
-                <button
-                  className={`collapsed-radius-btn${collapsedRadiusOpen ? " collapsed-radius-btn--open" : ""}`}
-                  onClick={() => setCollapsedRadiusOpen((v) => !v)}
-                  title={`Search radius: ${originRadius}m`}
-                  aria-label={`Adjust radius (${originRadius}m)`}
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 14 14"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  >
-                    <circle cx="7" cy="7" r="5.5" />
-                    <circle cx="7" cy="7" r="2" />
-                  </svg>
-                </button>
-                {collapsedRadiusOpen && !islandOpen && (
-                  <div className="collapsed-radius-popover">
-                    <div className="collapsed-radius-popover-section">
-                      <span className="collapsed-radius-popover-label">
-                        Origin
-                      </span>
-                      <RadiusControl
-                        radius={originRadius}
-                        onChange={handleOriginRadiusChange}
-                      />
-                    </div>
-                    {destination && (
-                      <div className="collapsed-radius-popover-section">
-                        <span className="collapsed-radius-popover-label">
-                          Destination
-                        </span>
-                        <RadiusControl
-                          radius={destinationRadius}
-                          onChange={handleDestinationRadiusChange}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
         </div>
-        <div className="sidebar-body">
-          <RouteList
-            routes={visibleRoutes}
-            selectedIds={selectedIds}
-            colorMap={colorMap}
-            onToggle={handleToggle}
-            hasBothEndpoints={hasBothEndpoints}
-            availableModes={city.routeTypes}
-            locationSearch={
-              <LocationSearchPair
-                origin={origin}
-                destination={destination}
-                originRadius={originRadius}
-                destinationRadius={destinationRadius}
-                onOriginSelect={handleOriginSelect}
-                onOriginClear={handleOriginClear}
-                onDestinationSelect={handleDestinationSelect}
-                onDestinationClear={handleDestinationClear}
-                onOriginRadiusChange={handleOriginRadiusChange}
-                onDestinationRadiusChange={handleDestinationRadiusChange}
-                pinModeActive={pinModeActive}
-                pinTarget={pinTarget}
-                onPinClick={(target) => {
-                  if (target === null) {
-                    setPinModeActive(false);
-                  } else {
-                    setPinTarget(target);
-                    setPinModeActive(true);
-                    if (window.innerWidth < 768) setSidebarOpen(false);
+        {sidebarOpen && (
+          <div className="sidebar-body">
+            <ModeSwitch mode={mode} onChange={handleModeChange} />
+            <div className="sidebar-scroll">
+              {planActive ? (
+                <PlanPanel
+                  origin={origin}
+                  destination={destination}
+                  originRadius={originRadius}
+                  destinationRadius={destinationRadius}
+                  separateRadii={separateRadii}
+                  onSeparateRadiiChange={setSeparateRadii}
+                  onOriginRadius={setOriginRadius}
+                  onDestinationRadius={setDestinationRadius}
+                  matches={matches}
+                  colorMap={colorMap}
+                  showAgency={agencyCount > 1}
+                  widen={widen}
+                  nearCounts={nearCounts}
+                  nearOnly={nearOnly}
+                  onNearOnly={handleNearOnly}
+                  onWiden={handleWiden}
+                  focusedRouteId={focusedMatch ? focusedMatch.route.id : null}
+                  onFocusRoute={handleFocusRoute}
+                  compactInputs={isMobile && !editingInputs && !!(origin && destination)}
+                  onEditInputs={() => setEditingInputs(true)}
+                  onClear={handleClearAll}
+                  onBrowse={() => handleModeChange("browse")}
+                  showStops={showStops}
+                  onToggleShowStops={() => setShowStops((s) => !s)}
+                  locationForm={
+                    <LocationForm
+                      origin={origin}
+                      destination={destination}
+                      bbox={city.bbox}
+                      locate={locate}
+                      pinModeActive={pinModeActive}
+                      pinTarget={pinTarget}
+                      onSelect={handleSelect}
+                      onClear={handleClear}
+                      onSwap={handleSwap}
+                      onUseMyLocation={handleUseMyLocation}
+                      onChooseOnMap={handleChooseOnMap}
+                      onCancelLocate={handleCancelLocate}
+                      onCancelPick={handleCancelPick}
+                    />
                   }
-                }}
-                bbox={city.bbox}
-              />
-            }
-          />
-        </div>
-      </aside>
-      <div
-        className={`selected-island${islandOpen && (!sidebarOpen || selectedIds.size > 0) ? " selected-island--open" : ""}${sidebarOpen && !(islandOpen && selectedIds.size > 0) ? " selected-island--sidebar-open" : ""}${islandAboveExpandedSheet ? " selected-island--above-expanded-sidebar" : ""}`}
-        style={
-          mobileSidebarStackPx != null && islandAboveExpandedSheet
-            ? {
-                bottom: `calc(var(--panel-margin) + ${mobileSidebarStackPx}px + 8px)`,
-              }
-            : undefined
-        }
-      >
-        {collapsedRadiusOpen && islandOpen && (
-          <div className="collapsed-radius-popover collapsed-radius-popover--above-island">
-            <div className="collapsed-radius-popover-section">
-              <span className="collapsed-radius-popover-label">Origin</span>
-              <RadiusControl
-                radius={originRadius}
-                onChange={handleOriginRadiusChange}
-              />
-            </div>
-            {destination && (
-              <div className="collapsed-radius-popover-section">
-                <span className="collapsed-radius-popover-label">
-                  Destination
-                </span>
-                <RadiusControl
-                  radius={destinationRadius}
-                  onChange={handleDestinationRadiusChange}
                 />
-              </div>
-            )}
+              ) : (
+                <BrowsePanel
+                  routes={modeRoutes}
+                  selectedIds={browseIds}
+                  colorMap={colorMap}
+                  onToggle={handleToggleBrowse}
+                  onClearSelection={() => setBrowseIds(new Set())}
+                  onPlan={() => handleModeChange("plan")}
+                  availableModes={city.routeTypes}
+                />
+              )}
+            </div>
           </div>
         )}
-        <SelectedIsland
-          routes={visibleRoutes}
-          selectedIds={selectedIds}
-          highlightedRouteIds={highlightedRouteIds}
-          colorMap={colorMap}
-          onToggle={handleToggle}
-          onHighlightRoute={handleHighlightRoute}
-          onClearAll={handleClearAll}
-          showStops={showStops}
-          onToggleShowStops={() => setShowStops((s) => !s)}
-          hasBothEndpoints={hasBothEndpoints}
-          badgeBlink={badgeBlink}
-          allowHeaderCollapse={!isMobile}
+      </aside>
+
+      {pinModeActive && !isMobile && (
+        <div className="map-pick-banner" role="status">
+          <span>Click the map to set your {pickLabel}</span>
+          <button type="button" className="map-pick-banner-cancel" onClick={handleCancelPick}>
+            Cancel · Esc
+          </button>
+        </div>
+      )}
+
+      {locatePrompt && !pinModeActive && (
+        <LocateCard
+          lat={locatePrompt.lat}
+          lng={locatePrompt.lng}
+          onUse={handleLocatePromptUse}
+          onDismiss={() => setLocatePrompt(null)}
         />
-      </div>
+      )}
+
       {welcomeOpen ? <WelcomeModal onDismiss={dismissWelcome} /> : null}
     </div>
   );

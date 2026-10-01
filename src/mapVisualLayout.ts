@@ -80,3 +80,30 @@ export function flyLatLngToVisualCenter(
     easeLinearity: 0.5,
   });
 }
+
+export type VisibleInsets = {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+};
+
+/**
+ * Space on each side of the map that is covered by the floating panel, plus
+ * breathing room. Measured from the DOM so it stays correct when the panel
+ * changes height (results list, route detail, collapsed).
+ */
+export function getVisibleInsets(extra = 24): VisibleInsets {
+  const insets = { top: extra, right: extra, bottom: extra, left: extra };
+  if (typeof document === "undefined") return insets;
+  const sidebar = document.querySelector<HTMLElement>(".sidebar");
+  if (!sidebar) return insets;
+  const rect = sidebar.getBoundingClientRect();
+  const desktop = window.matchMedia("(min-width: 768px)").matches;
+  if (desktop) {
+    insets.left = Math.max(extra, rect.right + extra);
+  } else {
+    insets.bottom = Math.max(extra, window.innerHeight - rect.top + extra);
+  }
+  return insets;
+}

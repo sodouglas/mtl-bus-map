@@ -3,10 +3,11 @@ import { createPortal } from "react-dom";
 import { useMap } from "react-leaflet";
 import L from "leaflet";
 import { flyLatLngToVisualCenter } from "../mapVisualLayout";
+import { requestPosition } from "../geolocation";
 
 interface Props {
   sidebarOpen: boolean;
-  onUserLocation?: (lat: number, lng: number) => void;
+  onUserLocation?: (lat: number, lng: number, accuracy: number) => void;
 }
 
 export function LocateButton({ sidebarOpen, onUserLocation }: Props) {
@@ -43,32 +44,20 @@ export function LocateButton({ sidebarOpen, onUserLocation }: Props) {
 
   const handleClick = useCallback(() => {
     if (status === "loading") return;
-
-    if (!navigator.geolocation) {
-      showError();
-      return;
-    }
-
     setStatus("loading");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    requestPosition()
+      .then((pos) => {
         setStatus("idle");
-        const latlng: L.LatLngExpression = [
-          pos.coords.latitude,
-          pos.coords.longitude,
-        ];
         const desktop = window.matchMedia("(min-width: 768px)").matches;
-        flyLatLngToVisualCenter(map, latlng, 15, {
+        flyLatLngToVisualCenter(map, [pos.lat, pos.lng], 15, {
           width: window.innerWidth,
           height: window.innerHeight,
           desktop,
           sidebarOpen,
         });
-        onUserLocation?.(pos.coords.latitude, pos.coords.longitude);
-      },
-      () => showError(),
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+        onUserLocation?.(pos.lat, pos.lng, pos.accuracy);
+      })
+      .catch(() => showError());
   }, [map, onUserLocation, sidebarOpen, status]);
 
   if (!container) return null;

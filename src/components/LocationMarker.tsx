@@ -1,4 +1,4 @@
-import { Marker, Circle } from "react-leaflet";
+import { Marker, Circle, Tooltip } from "react-leaflet";
 import L from "leaflet";
 import type { SelectedLocation } from "../types";
 
@@ -17,12 +17,42 @@ interface Props {
   location: SelectedLocation;
   radius: number;
   color?: string;
+  label?: string;
+  /** When set the marker can be dragged to adjust the point. */
+  onMove?: (lat: number, lng: number) => void;
 }
 
-export function LocationMarker({ location, radius, color = DEFAULT_COLOR }: Props) {
+export function LocationMarker({
+  location,
+  radius,
+  color = DEFAULT_COLOR,
+  label,
+  onMove,
+}: Props) {
   return (
     <>
-      <Marker position={[location.lat, location.lng]} icon={locationIcon(color)} />
+      <Marker
+        position={[location.lat, location.lng]}
+        icon={locationIcon(color)}
+        draggable={!!onMove}
+        eventHandlers={
+          onMove
+            ? {
+                dragend: (e) => {
+                  const ll = (e.target as L.Marker).getLatLng();
+                  onMove(ll.lat, ll.lng);
+                },
+              }
+            : undefined
+        }
+      >
+        {label && (
+          <Tooltip direction="top" offset={[0, -10]} className="stop-tooltip">
+            <strong>{label}</strong>
+            {onMove ? " · drag to move" : ""}
+          </Tooltip>
+        )}
+      </Marker>
       <Circle
         center={[location.lat, location.lng]}
         radius={radius}

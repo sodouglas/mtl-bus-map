@@ -1,15 +1,24 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MapContainer,
+  Marker,
   TileLayer,
   Polyline,
   Tooltip,
   ZoomControl,
+  useMap,
   useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
-import { flyLatLngToVisualCenter } from "../mapVisualLayout";
-import type { RouteData, SelectedLocation, NearestStop } from "../types";
+import { flyLatLngToVisualCenter, getVisibleInsets } from "../mapVisualLayout";
+import { reverseGeocode } from "../geocoding";
+import { requestPosition } from "../geolocation";
+import type {
+  FieldTarget,
+  RouteData,
+  SelectedLocation,
+  NearestStop,
+} from "../types";
 import { LocationMarker } from "./LocationMarker";
 import { NearestStopMarkers } from "./NearestStopMarkers";
 import { RouteArrows } from "./RouteArrows";
@@ -19,8 +28,15 @@ import { MapClickHandler } from "./MapClickHandler";
 import { LocateButton } from "./LocateButton";
 import { UserLocationDot } from "./UserLocationDot";
 
+export interface MapFit {
+  token: number;
+  bounds: [[number, number], [number, number]];
+}
+
 interface Props {
   selectedRoutes: RouteData[];
+  /** Routes whose stops are drawn on the map. */
+  stopRoutes: RouteData[];
   colorMap: Map<string, string>;
   highlightedRouteIds?: Set<string>;
   onHighlightRoute?: (id: string | null) => void;
@@ -29,19 +45,22 @@ interface Props {
   originRadius?: number;
   destinationRadius?: number;
   nearestStops?: NearestStop[];
-  showStops?: boolean;
   pinModeActive?: boolean;
+  pinTarget?: FieldTarget;
   pinStyle?: "center" | "click";
   onPinConfirm?: (lat: number, lng: number) => void;
   onPinCancel?: () => void;
+  onMovePoint?: (target: FieldTarget, lat: number, lng: number) => void;
   center: [number, number];
   defaultZoom: number;
   sidebarOpen?: boolean;
   /** Bumps when the user picks a location (search or pin) so the map recenters. */
   mapFocus?: { token: number; lat: number; lng: number } | null;
+  /** Bumps when the map should zoom to show a set of points or a route. */
+  fit?: MapFit | null;
   /** Last GPS fix from the locate control; shown as a dot on the map. */
-  userLocation?: { lat: number; lng: number } | null;
-  onUserLocation?: (lat: number, lng: number) => void;
+  userLocation?: { lat: number; lng: number; accuracy?: number } | null;
+  onUserLocation?: (lat: number, lng: number, accuracy: number) => void;
 }
 const ORIGIN_COLOR = "#3A86FF";
 const DESTINATION_COLOR = "#E63946";
@@ -69,8 +88,53 @@ function ClearHighlightOnMapClick({
   return null;
 }
 
+const ghostIcon = L.divIcon({
+  className: "pick-ghost-icon",
+  html: '<svg width="28" height="36" viewBox="0 0 28 36" fill="none" aria-hidden="true"><path d="M14 0C6.268 0 0 6.268 0 14c0 9.333 14 22 14 22s14-12.667 14-22C28 6.268 21.732 0 14 0z" fill="currentColor"/><circle cx="14" cy="14" r="5" fill="white"/></svg>',
+  iconSize: [28, 36],
+  iconAnchor: [14, 36],
+});
+
+/** Ghost pin that follows the cursor while picking a point on desktop. */
+function PickGhost() {
+  const [pos, setPos] = useState<L.LatLng | null>(null);
+  useMapEvents({
+    mousemove: (e) => setPos(e.latlng),
+    mouseout: () => setPos(null),
+  });
+  if (!pos) return null;
+  return <Marker position={pos} icon={ghostIcon} interactive={false} zIndexOffset={2000} />;
+}
+
+/** Reverse-geocodes the map centre after each move while the centre pin is shown. */
+function CenterAddress({ onAddress }: { onAddress: (name: string | null) => void }) {
+  const map = useMap();
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      if (timer) clearTimeout(timer);
+      onAddress(null);
+      timer = setTimeout(async () => {
+        const c = map.getCenter();
+        const name = await reverseGeocode(c.lat, c.lng);
+        if (!cancelled) onAddress(name);
+      }, 450);
+    };
+    update();
+    map.on("moveend", update);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      map.off("moveend", update);
+    };
+  }, [map, onAddress]);
+  return null;
+}
+
 export function MapView({
   selectedRoutes,
+  stopRoutes,
   colorMap,
   highlightedRouteIds = new Set(),
   onHighlightRoute,
@@ -79,21 +143,26 @@ export function MapView({
   originRadius = 200,
   destinationRadius = 200,
   nearestStops = [],
-  showStops,
   pinModeActive = false,
+  pinTarget = "origin",
   pinStyle = "center",
   onPinConfirm,
   onPinCancel,
+  onMovePoint,
   center,
   defaultZoom,
   sidebarOpen = true,
   mapFocus = null,
+  fit = null,
   userLocation = null,
   onUserLocation,
 }: Props) {
   const mapRef = useRef<L.Map | null>(null);
   const skipMapClick = useRef(false);
   const lastFocusToken = useRef(0);
+  const lastFitToken = useRef(0);
+  const [centerAddress, setCenterAddress] = useState<string | null>(null);
+  const handleCenterAddress = useCallback((n: string | null) => setCenterAddress(n), []);
 
   useEffect(() => {
     const container = mapRef.current?.getContainer();
@@ -137,12 +206,37 @@ export function MapView({
     );
   }, [mapFocus, sidebarOpen]);
 
+  useEffect(() => {
+    if (!fit || fit.token === lastFitToken.current) return;
+    lastFitToken.current = fit.token;
+    const map = mapRef.current;
+    if (!map) return;
+    const ins = getVisibleInsets();
+    map.fitBounds(fit.bounds, {
+      paddingTopLeft: [ins.left, ins.top],
+      paddingBottomRight: [ins.right, ins.bottom],
+      maxZoom: 16,
+      animate: true,
+      duration: 0.5,
+    });
+  }, [fit]);
+
   function handleConfirm() {
     if (mapRef.current && onPinConfirm) {
       const { lat, lng } = mapRef.current.getCenter();
       onPinConfirm(lat, lng);
     }
   }
+
+  function handleLocateInPick() {
+    requestPosition()
+      .then((pos) => mapRef.current?.flyTo([pos.lat, pos.lng], 16, { duration: 0.6 }))
+      .catch(() => {
+        /* the map control already explains failures; stay quiet here */
+      });
+  }
+
+  const centerPinActive = pinModeActive && pinStyle === "center" && !!onPinConfirm && !!onPinCancel;
 
   return (
     <>
@@ -229,17 +323,16 @@ export function MapView({
           );
         })}
         <RouteArrows selectedRoutes={selectedRoutes} colorMap={colorMap} />
-        {showStops && (
-          <RouteStopMarkers
-            selectedRoutes={selectedRoutes}
-            colorMap={colorMap}
-          />
+        {stopRoutes.length > 0 && (
+          <RouteStopMarkers selectedRoutes={stopRoutes} colorMap={colorMap} />
         )}
         {origin && (
           <LocationMarker
             location={origin}
             radius={originRadius}
             color={ORIGIN_COLOR}
+            label="Start point"
+            onMove={onMovePoint ? (lat, lng) => onMovePoint("origin", lat, lng) : undefined}
           />
         )}
         {destination && (
@@ -247,22 +340,35 @@ export function MapView({
             location={destination}
             radius={destinationRadius}
             color={DESTINATION_COLOR}
+            label="Destination"
+            onMove={onMovePoint ? (lat, lng) => onMovePoint("destination", lat, lng) : undefined}
           />
         )}
         {userLocation && (
-          <UserLocationDot lat={userLocation.lat} lng={userLocation.lng} />
+          <UserLocationDot
+            lat={userLocation.lat}
+            lng={userLocation.lng}
+            accuracy={userLocation.accuracy}
+          />
         )}
         {nearestStops.length > 0 && <NearestStopMarkers stops={nearestStops} />}
         {pinModeActive && pinStyle === "click" && onPinConfirm && (
-          <MapClickHandler onPin={onPinConfirm} />
+          <>
+            <MapClickHandler onPin={onPinConfirm} />
+            <PickGhost />
+          </>
         )}
+        {centerPinActive && <CenterAddress onAddress={handleCenterAddress} />}
       </MapContainer>
-      {pinModeActive &&
-        pinStyle === "center" &&
-        onPinConfirm &&
-        onPinCancel && (
-          <MapCenterPin onConfirm={handleConfirm} onCancel={onPinCancel} />
-        )}
+      {centerPinActive && (
+        <MapCenterPin
+          target={pinTarget}
+          address={centerAddress}
+          onConfirm={handleConfirm}
+          onCancel={onPinCancel!}
+          onLocate={handleLocateInPick}
+        />
+      )}
     </>
   );
 }
