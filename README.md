@@ -1,73 +1,101 @@
-# React + TypeScript + Vite
+# Routely
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://routely.ca).
 
-Currently, two official plugins are available:
+![The live map of Toronto, with trains, streetcars and buses moving along their lines](public/welcome/live-city-desktop.webp)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## What it does
 
-## React Compiler
+**Live map ([routely.ca](https://routely.ca))**
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- Shows TTC trains, streetcars and buses, and STM buses, moving on a 3D map.
+- Search for a stop or route, or share your location, to see what is coming and when.
+- Follow one vehicle: its next stops, its progress, and what is ahead and behind.
+- Pick your stop and it suggests when to leave, from a rough walking estimate.
+- Shows long gaps, bunched vehicles and service alerts.
+- Every view has its own link, so you can share a stop, a route or a trip.
 
-## Expanding the ESLint configuration
+**Route map ([routely.ca/map](https://routely.ca/map))**
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- Search for a place or drop a pin to see every line that passes nearby.
+- Add a destination to see the direct lines between the two. It doesn't plan transfers.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+### How live is it?
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+| | Where positions come from |
+| --- | --- |
+| TTC buses and streetcars | GPS, about every 30 seconds. Movement in between is estimated. |
+| TTC subway | Estimated from the TTC's predicted arrivals |
+| STM buses | GPS, about every 30 seconds. Movement in between is estimated. |
+| Montréal metro | The timetable. STM publishes no live metro positions. |
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Run it locally
+
+You need Node.js 22, the version the site is built with.
+
+```bash
+npm ci
+npm run process-live     # Schedules for the live map
+npm run process-gtfs     # Routes for the route map
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Open <http://localhost:5173> for the live map and <http://localhost:5173/map> for the route map. The two `process` commands download the agencies' schedules. Run them again when you want newer ones.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+Live TTC data needs no key. For live STM buses and metro alerts, get a free key from [STM's developer portal](https://portail.developpeurs.stm.info/apihub/) and start the server with it:
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+STM_API_KEY=your-key npm run dev
 ```
+
+Without a key, the Montréal map still works and shows the metro from its timetable. Never commit the key.
+
+### Other commands
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Runs the unit tests |
+| `npm run lint` | Runs ESLint |
+| `npm run build` | Checks types and builds the site into `dist/` |
+| `npm run preview` | Serves the built site |
+
+## How it works
+
+```
+TTC and STM live feeds → Cloudflare Worker → live map
+TTC and STM schedules  → build scripts     → live map and route map
+```
+
+- **Live map** (`src/live/`): React, MapLibre and Three.js.
+- **Route map** (`src/App.tsx`, `src/components/`): React and Leaflet. It searches routes in the browser.
+- **Worker** (`workers/live/`): reads each agency's feeds once on behalf of every visitor, and holds the STM key. The code that reads the feeds is in `shared/poller.ts`, which the dev server uses too.
+- **Build scripts** (`scripts/`): turn the published schedules into the files the two maps load. Those files are generated, not committed.
+
+[CLAUDE.md](CLAUDE.md) has the details: design decisions, data quirks and what to watch for when changing things.
+
+## Deployment
+
+Every push to `main` deploys two copies of the site:
+
+- **routely.ca**, on GitHub Pages, through [`deploy.yml`](.github/workflows/deploy.yml). It also runs every Monday to refresh the schedules.
+- **The `routely-live` Worker**, through Cloudflare Workers Builds. It serves the live data to both copies.
+
+| Setting | Where | What for |
+| --- | --- | --- |
+| `STM_API_KEY` | Secret on the Worker | Live STM buses and metro alerts |
+| `VITE_LIVE_API` | GitHub Actions variable | Tells routely.ca where the Worker is: `https://<worker address>/api/ttc` |
+| `ALLOWED_ORIGINS` | `wrangler.toml` | Sites allowed to read the Worker's data |
+
+## Known limits
+
+- The route map is built to include RTL and exo routes, but their downloads currently fail during deploys, so the published map doesn't have them.
+- Schedules expire. If the deploys stop, the maps go out of date.
+
+## Data and credits
+
+- TTC: [Open Government Licence – Toronto](https://open.toronto.ca/open-data-licence/)
+- STM: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
+- Place search on the route map: [Photon](https://photon.komoot.io)
+
+Routely is not affiliated with the TTC, the STM or any other agency.

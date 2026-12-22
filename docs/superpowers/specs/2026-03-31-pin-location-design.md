@@ -1,5 +1,7 @@
 # Pin Location Feature Design
 
+> **Built.** Kept as a record of the original design. Since then, pins are named by reverse geocoding, can set the destination too, and on desktop are placed with a click.
+
 ## Overview
 
 Allow users to pin a location directly on the map as an alternative to the text search. The pin sits fixed at the center of the map viewport; the user pans the map underneath it to choose a spot, then confirms.
