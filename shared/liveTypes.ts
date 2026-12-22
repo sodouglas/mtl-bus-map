@@ -11,6 +11,8 @@ export interface NetworkRoute {
   name: string;
   mode: Mode;
   color: string;
+  /** Its sign is blue on white with a moon, as TTC's Blue Night routes are. Set by the page, not in the file. */
+  night?: boolean;
   /** One simplified [lon, lat] line per direction. */
   lines: [number, number][][];
 }

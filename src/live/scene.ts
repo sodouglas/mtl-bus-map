@@ -5,9 +5,9 @@ import type { Mode, NetworkRoute, VehicleRow } from "../../shared/liveTypes";
 import { mapStyle } from "./mapStyle";
 import type { Arrivals } from "./arrivals";
 import type { Theme } from "./theme";
-import { badgeStrip, ink, pill } from "./badges";
+import { badgeStrip, ink, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
-import { headed, repeats, type Place } from "./stations";
+import { headed, repeats, signOf, type Place } from "./stations";
 import type { City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
@@ -115,6 +115,7 @@ export class Scene {
   private readonly city: City;
   private theme: Theme;
   private ready = false;
+  private gone = false;
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
   private trains: { route: string; live: Live; color: string }[] = [];
@@ -178,7 +179,7 @@ export class Scene {
     this.me = new maplibregl.Marker({ element: el("me") });
 
     this.layer.onFrame = () => this.frame();
-    this.map.on("style.load", () => this.setup());
+    this.map.on("style.load", () => void numbersReady().then(() => !this.gone && this.setup()));
     this.map.on("click", (e) => this.click(e.point));
     this.map.on("wheel", (e) => {
       // Zooming in on the train you follow shouldn't lose it.
@@ -202,6 +203,7 @@ export class Scene {
   }
 
   destroy(): void {
+    this.gone = true;
     clearInterval(this.timer);
     this.map.remove();
   }
@@ -666,8 +668,9 @@ export class Scene {
   /** The line's number at the front. Surface routes only once there is room to read them. */
   private bullet(route: string, at: { lon: number; lat: number }, height: number, mode: Mode, color: string, out: Drawn): void {
     if (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus) return;
-    const text = this.routes.get(route)?.short;
-    if (text) out.bullets.push({ lon: at.lon, lat: at.lat, height, text, color, size: mode === "subway" ? 20 : 23 });
+    const r = this.routes.get(route);
+    const round = mode === "subway";
+    if (r) out.bullets.push({ lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size: round ? 20 : 28 });
   }
 
   private frame(): void {
@@ -704,7 +707,8 @@ export class Scene {
           out.cars.push(this.dress({ lon: lon + dx * k, lat: lat + dy * k, bearing: m.bearing, length: length / n, width, height: tall, color: m.color }, m.route, m.mode, i, n));
         }
         this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2 });
-        this.bullet(m.route, { lon, lat }, tall, m.mode, m.color, out);
+        // The body says bus or streetcar. The number is coloured as on its stop's sign: regular, express or night.
+        this.bullet(m.route, { lon, lat }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
       }
       if (!this.hiddenModes.has("subway")) {
         for (const { route, live, color } of this.trains) {
@@ -816,7 +820,7 @@ export class Scene {
     else {
       const el = this.hover.getElement();
       const r = this.routes.get(hit.route);
-      el.textContent = r ? `${r.short} ${r.name}` : hit.route;
+      el.replaceChildren(...(r ? [this.badge(r), ` ${r.name}`] : [hit.route]));
       delete el.dataset.text;
     }
     this.hover.setLngLat([hit.lon, hit.lat]).addTo(this.map);
@@ -864,6 +868,12 @@ export class Scene {
     for (const source of ["stops", "focus-stops", "station-names"]) this.map.setFeatureState({ source, id: place.id }, { gone });
   }
 
+  private badge(r: NetworkRoute, number: string | null = null): HTMLElement {
+    const b = Object.assign(document.createElement("i"), { className: `badge badge--${r.night ? "night" : r.mode}`, textContent: number ?? r.short });
+    b.style.cssText = `--c:${r.color};--on:${ink(r.color)}`;
+    return b;
+  }
+
   /** Writes the card. True when it changed, and so may have changed size. */
   private fill(place: Place, coming: Arrivals[] | null, now: number): boolean {
     const beside = place.part && !this.focus;
@@ -871,7 +881,7 @@ export class Scene {
     const wait = (t: number) => (t - now < 45 ? "now" : String(Math.max(1, Math.floor((t - now) / 60))));
     const rows = (coming ?? []).filter((a) => a.next.some((n) => n.time > now - 15)).slice(0, 4).map((a) => {
       const times = a.next.filter((n) => n.time > now - 15).slice(0, 2).map((n) => wait(n.time));
-      return { route: a.route, head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
+      return { route: a.route, number: signOf(a.next[0].v.pattern.head).number, head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
     });
     const planned = coming?.length && coming.every((a) => a.next[0].v.scheduled);
     const listed = new Set(rows.map((r) => r.route));
@@ -885,15 +895,9 @@ export class Scene {
       e.append(...inside);
       return e;
     };
-    const badge = (id: string) => {
-      const r = this.routes.get(id)!;
-      const b = make("i", `badge badge--${r.mode}`, r.short);
-      b.style.cssText = `background:${r.color};color:${ink(r.color)}`;
-      return b;
-    };
     el.replaceChildren(
       make("b", "", title),
-      ...rows.filter((r) => this.routes.has(r.route)).map((r) => make("div", "card-row", badge(r.route), make("span", "", r.head), make("b", "", r.times))),
+      ...rows.filter((r) => this.routes.has(r.route)).map((r) => make("div", "card-row", this.badge(this.routes.get(r.route)!, r.number), make("span", "", r.head), make("b", "", r.times))),
       ...(rest ? [make("div", "card-rest", rows.length ? `Also ${rest}` : rest)] : []),
       ...(coming ? [] : [make("div", "card-rest", "Getting times")]),
       ...(planned ? [make("div", "card-rest", "Times from the timetable")] : []),

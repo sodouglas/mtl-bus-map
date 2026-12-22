@@ -6,7 +6,7 @@ import { isLive, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { headed, type Place } from "./stations";
+import { headed, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseView, type View } from "./view";
 
@@ -39,20 +39,28 @@ const walkSeconds = (m: number) => (m * 1.3) / 1.25;
 const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
 const clock = (t: number) => clockTime.format(t * 1000);
 
-const compass = (head: string) => /^(North|South|East|West)\b/.exec(head)?.[1] ?? null;
-
 function lateText(late: number): string {
   const m = Math.round(Math.abs(late) / 60);
   const s = statusOf(late);
   return s === "ontime" || m === 0 ? "On time" : `${m} min ${s}`;
 }
 
-function Badge({ route }: { route: NetworkRoute }) {
+const paint = (r: NetworkRoute) => ({ "--c": r.color, "--on": ink(r.color) }) as React.CSSProperties;
+
+/** The route's number as its signs show it. `number` adds the branch, as in 94A. */
+function Badge({ route, number }: { route: NetworkRoute; number?: string | null }) {
   return (
-    <span className={`badge badge--${route.mode}`} style={{ background: route.color, color: ink(route.color) }}>
-      {route.short}
+    <span className={`badge badge--${route.night ? "night" : route.mode}`} style={paint(route)}>
+      {number ?? route.short}
     </span>
   );
+}
+
+/** Number above direction, like the marker on a stop. Trains go by their last station instead. */
+function Sign({ route, head }: { route: NetworkRoute; head: string }) {
+  const { number, way } = signOf(head);
+  const badge = <Badge route={route} number={number} />;
+  return way ? <span className={`sign${route.night ? " sign--night" : ""}`} style={paint(route)}>{badge}<span><i aria-hidden>{way[0]}</i>{way}</span></span> : badge;
 }
 
 /** The lines at a station, or the route numbers at a stop. */
@@ -223,8 +231,7 @@ export function CityPanel(p: Shared & {
               <div className="chips">
                 {day.filter((r) => r.mode === "streetcar").map((r) => (
                   <button key={r.id} type="button" onClick={() => go({ kind: "route", route: r.id, dir: 0 })} aria-label={`${r.short} ${r.name}`}>
-                    <i style={{ background: r.color }} aria-hidden />
-                    {r.short}
+                    <Badge route={r} />
                   </button>
                 ))}
               </div>
@@ -253,7 +260,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
 
   const label = (dir: number) => {
     const some = p.all.find((v) => v.pattern.dir === dir);
-    return some ? (compass(some.pattern.head) ? `${compass(some.pattern.head)}bound` : `To ${headed(some)}`) : `Direction ${dir + 1}`;
+    return some ? (signOf(some.pattern.head).way ?? `To ${headed(some)}`) : `Direction ${dir + 1}`;
   };
   const timed = hasSchedule(route);
   const live = isLive(p.city, route.id);
@@ -337,7 +344,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
             return (
               <li key={`${g.route.id} ${g.head}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: g.route.id, trip: g.next[0].v.trip, stop: g.next[0].stop })}>
-                  <Badge route={g.route} />
+                  <Sign route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
                     <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
@@ -433,7 +440,7 @@ export function TripPanel(p: Shared & {
   return (
     <>
       {back}
-      <h1><Badge route={route} /> to {headed(v)}</h1>
+      <h1><Sign route={route} head={v.pattern.head} /> to {headed(v)}</h1>
 
       {p.chosen && (
         <section className="hero">

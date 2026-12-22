@@ -2,6 +2,12 @@
 import type { StyleImageMetadata } from "maplibre-gl";
 import type { NetworkRoute } from "../../shared/liveTypes";
 
+/** For bus and streetcar numbers: bold and condensed, as on stop poles. Lines keep Geist. TTC's own (Swiss 721) isn't free; this is close. */
+export const NUMBERS = '"Roboto Condensed", Geist, system-ui, sans-serif';
+
+/** Canvases don't wait for a font, so this must finish before the first number is drawn. */
+export const numbersReady = () => document.fonts.load(`700 24px ${NUMBERS}`, "0").catch(() => []);
+
 /** Black or white text, whichever reads better on a line's colour. */
 export function ink(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
