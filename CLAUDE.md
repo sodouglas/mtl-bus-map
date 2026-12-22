@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Montreal transit map — a React + TypeScript + Vite app that visualizes STM bus and metro routes on a Leaflet map. Deployed to GitHub Pages. No backend; all geospatial calculations are client-side.
+Routely ([routely.ca](https://routely.ca)): transit maps of Toronto and Montréal, in React + TypeScript + Vite. The homepage is a live 3D map; `/map` is an older Leaflet map of routes. The only backend is a small Cloudflare Worker that relays live data. `README.md` is the overview for people; keep it in step when pages, commands or deployment change.
 
 ## Commands
 
@@ -13,9 +13,9 @@ npm run dev              # Dev server at http://localhost:5173
 npm run build            # TypeScript check + Vite build → dist/
 npm run lint             # ESLint (flat config)
 npm run preview          # Preview production build
-npm run process-gtfs     # Download STM GTFS zip, process → public/routes-data.json
+npm run process-gtfs     # Download every agency's GTFS → public/routes-data-{montreal,ttc}.json (needed by /map)
 npm run process-live     # Download TTC and STM schedules → public/live/{ttc,stm}/ (needed by the homepage)
-npm test                 # node:test via tsx: motion maths and the live poller
+npm test                 # node:test via tsx: src/live and the live poller
 ```
 
 ## Pages
@@ -60,66 +60,71 @@ npm run deploy-live      # Same thing from your machine. Needs `npx wrangler log
 
 The Worker also serves `dist/`, so the live page works at `<worker address>/` with no `VITE_LIVE_API`. That variable (a GitHub Actions variable, `https://<worker address>/api/ttc`) is only for the copy on routely.ca, whose origin must be in `ALLOWED_ORIGINS`.
 
-## Features
+## Route map (`/map`, `src/App.tsx`)
+
+Everything from here to CI/CD is about this page only. It has no live data; all its searching happens in the browser.
 
 **Location search & dual endpoints:**
-- Autocomplete location search via Photon Komoot API (300ms debounce, bounded to Montreal bbox)
+- Autocomplete location search via Photon Komoot API (300ms debounce, bounded to the city's bbox)
 - Origin + destination mode — expand from single location to dual endpoints
 - Map pin mode — click-to-place on desktop, center-pin with confirm/cancel on mobile
-- Location pills with clear buttons for each endpoint
+- Location pills with clear buttons for each endpoint; a dropped pin is named by reverse geocoding
+- Montreal / Toronto switcher. Changing city clears everything selected
 
 **Route discovery:**
-- Adjustable search radius per endpoint (100m–1000m, 50m steps) with slider and numeric input
+- Adjustable search radius per endpoint (100m–2000m, 50m steps, 200m to start) with a slider
 - Routes within radius auto-selected; connecting routes shown when both endpoints set
-- Metro/Bus tab switcher with independent mode toggles
-- Bus route search filter (by number, direction, or name)
-- "Clear all" button and route count display
+- One tab per mode: Metro, Bus and Train in Montreal; Metro, Streetcar and Bus in Toronto
+- Search filter on the bus and streetcar tabs (by number, direction, or name)
+- Selected routes in their own card (`SelectedIsland`), with a count, "Clear" and "Show stops"
 
 **Map display:**
-- Leaflet map with OpenStreetMap tiles, centered on Montreal (45.5017, -73.5673)
-- Two-layer polylines (outline + fill) with unique colors from a 12-color palette
+- Leaflet map with OpenStreetMap tiles, centered on the chosen city (`cityConfig.ts`)
+- Two-layer polylines (outline + fill) in a 12-color palette; metro lines keep their own color
 - Direction arrows sampled every 500m along route paths
 - Route tooltips on hover (number + direction)
 - Click a route to highlight it by dimming all others; click empty map to clear
-- Stop markers with tooltips; nearest "board here" / "exit here" labels in dual-endpoint mode
+- Optional stop markers with tooltips; nearest stops say "board here" / "exit here" in dual-endpoint mode
+- Locate button that shows the user's position
 - Origin (blue) and destination (red) markers with semi-transparent radius circles
 
 **Sidebar & layout:**
 - Floating panel with Figma UI3 aesthetic (backdrop blur, rounded corners, layered shadows)
-- Collapsible sidebar — minimizes to a badge showing selected route count
+- Collapsible sidebar — minimizes to a bar with the route count, a pin button and the radius
 - Responsive: fixed left panel on desktop (≥768px), bottom floating sheet on mobile (<768px, max 55vh)
-- Animated transit strip in header (ASCII bus/metro icons)
-- Selected routes listed first with visual divider, scrollable with thin custom scrollbar
+- Intro window on the first visit (`welcomeSlides.ts`); the logo reopens it
 
 **Dark mode:** Automatic via `prefers-color-scheme`, full dark palette with adjusted icons and toggle styling.
 
-## Architecture
+### Architecture
 
-**Data pipeline:** `scripts/process-gtfs.ts` downloads GTFS data from STM, parses CSV files, simplifies polylines (Douglas-Peucker), and writes `public/routes-data.json` (~1.4MB). This file is gitignored and regenerated during CI deploy.
+**Data pipeline:** `scripts/process-gtfs.ts` downloads GTFS data from STM, RTL, STL, exo and TTC, parses CSV files, simplifies polylines (Douglas-Peucker), and writes `public/routes-data-montreal.json` and `public/routes-data-ttc.json` (about 1.5 MB each). They are gitignored and regenerated on every deploy. `-- --city=stm` or `-- --city=ttc` does one city.
 
-**App state:** All state lives in `App.tsx` — routes, selected route IDs, dual locations, search radii, mode toggles (bus/metro), highlight state. Props are drilled to child components; no state management library.
+**App state:** Shared state lives in `App.tsx` — city, routes, selected route IDs, dual locations, search radii, highlight state. Props are drilled to child components; no state management library.
 
 **Data flow:**
-1. App loads `routes-data.json` on mount
+1. App loads the city's routes file on mount and when the city changes
 2. User searches location via Photon API (geocoding.ts, 300ms debounce)
 3. `geometry.ts` filters routes within radius using haversine + point-to-polyline distance
 4. When both endpoints set, intersects route sets to find connecting routes
-5. Selected routes render on Leaflet map with unique colors from a 12-color palette
+5. Selected routes render on the Leaflet map
 
 **Key modules:**
 - `geometry.ts` — haversine distance, point-to-segment/polyline distance, bearing, arrow sampling
-- `geocoding.ts` — Photon Komoot API, bounded to Montreal bbox
+- `cityConfig.ts` — each city's center, bbox, data file and modes
+- `geocoding.ts` — Photon Komoot API, search and reverse
 - `types.ts` — RouteData, StopData, NearestStop, GeocodingResult, SelectedLocation
 - `components/MapView.tsx` — Leaflet map with polylines, markers, stops, direction arrows
-- `components/RouteList.tsx` — sidebar with Metro/Bus tabs, search filter, route selection
-- `components/LocationSearch.tsx` — autocomplete with AbortController, dual-endpoint UI
+- `components/RouteList.tsx` — sidebar with a tab per mode, search filter, route selection
+- `components/LocationSearch.tsx` — autocomplete with AbortController; `LocationSearchPair.tsx` is the dual-endpoint UI
 
 **Styling:** CSS custom properties in `index.css`, light/dark mode via `prefers-color-scheme`. Geist font (`@fontsource/geist`) with system-ui fallbacks. BEM-like class names in `App.css`. Responsive breakpoint at 767px.
 
 ## CI/CD
 
-Two GitHub Actions workflows:
-- `deploy.yml` — on push to main and every Monday: runs `process-gtfs`, builds, deploys to GitHub Pages
-- `refresh-gtfs.yml` — manual trigger: regenerates GTFS data and auto-commits if changed
+Every push to main deploys twice: GitHub Actions publishes routely.ca, and Cloudflare deploys the Worker (see "Live page").
 
-Vite base path is `/mtl-bus-map/` for GitHub Pages.
+- `deploy.yml` — on push to main, every Monday, or by hand: runs `process-gtfs`, `process-live` and the tests, builds, deploys to GitHub Pages. If any step fails, the site already up stays.
+- `refresh-gtfs.yml` — left over from before `deploy.yml` refreshed the data. The routes files are gitignored, so it never finds a change to commit. GitHub has switched it off for inactivity.
+
+The site is served from the root of routely.ca (`CNAME`), so Vite's base path is `/`. Set `VITE_BASE_PATH` to build for another path.

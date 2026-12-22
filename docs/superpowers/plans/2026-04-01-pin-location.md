@@ -1,5 +1,7 @@
 # Pin Location Implementation Plan
 
+> **Built.** Kept as a record of the original design. Since then, pins are named by reverse geocoding, can set the destination too, and on desktop are placed with a click.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let users drop a center-pin on the map (instead of searching) to select a location and trigger nearby route filtering.

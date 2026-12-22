@@ -1,5 +1,7 @@
 # Live Vehicle Positions via STM GTFS-RT
 
+> **Built, differently.** This is the original idea, kept for its background. Live positions now run on the live map, for TTC and STM. See "Live page" in [CLAUDE.md](../CLAUDE.md) for how they work.
+
 ## What This Adds
 
 Real-time bus and metro vehicle positions on the map — animated dots showing where vehicles are right now, updated every 15–30 seconds.
