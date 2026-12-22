@@ -1,8 +1,9 @@
 /**
  * Where the rider has been: how each view looked when they left it, so going back shows it
  * exactly as it was. The browser's own Back button and the ones in the panel share it.
+ * Back retraces one step at a time. Closing goes straight to the city panel they started from.
  */
-import { hashOf, parseCity, type View } from "./view";
+import { go, hashOf, parseCity, parseView, stepsHome, type View } from "./view";
 
 /** What a view looked like: the map's position, whether it was following, and the panel's scroll. */
 export interface Look {
@@ -21,15 +22,19 @@ interface Entry {
   id: string;
   hash: string;
   from: string | null;
+  /** Steps back to the city panel this started from. Null when there is none, as on a shared link. */
+  home: number | null;
 }
 
 const KEY = "routely-live-looks";
 const KEEP = 60;
 let count = 0;
 let replacing = false;
+/** When we last asked to go back. Until it happens, asking again would go too far, even off the page. */
+let asked = -Infinity;
 
 const looks = new Map<string, Look>(read());
-let here: Entry = (history.state as Entry | null)?.id ? (history.state as Entry) : stamp(null);
+let here: Entry = (history.state as Entry | null)?.id ? (history.state as Entry) : stamp(null, stepsHome(location.hash, location.hash, null));
 
 function read(): [string, Look][] {
   try {
@@ -39,8 +44,8 @@ function read(): [string, Look][] {
   }
 }
 
-function stamp(from: string | null): Entry {
-  const entry = { id: `${Date.now()}-${count++}`, hash: location.hash, from };
+function stamp(from: string | null, home: number | null): Entry {
+  const entry = { id: `${Date.now()}-${count++}`, hash: location.hash, from, home };
   history.replaceState(entry, "");
   return entry;
 }
@@ -60,8 +65,12 @@ export function remember(look: Look | null): void {
 export function moved(look: Look | null): void {
   remember(replacing ? null : look);
   const known = history.state as Entry | null;
-  here = known?.id ? known : stamp(replacing ? here.from : here.hash);
+  const city = parseView(location.hash).kind === "city";
+  here = known?.id ? known
+    : replacing ? stamp(here.from, city ? 0 : here.home)
+    : stamp(here.hash, stepsHome(location.hash, here.hash, here.home ?? null));
   replacing = false;
+  asked = -Infinity;
 }
 
 /** How this view looked last time, once. Null if the rider hasn't been here. */
@@ -84,5 +93,20 @@ export function swap(view: View): void {
 /** Back to the last view, or to `parent` when the page was opened on this one. */
 export function goBack(parent: View): void {
   if (here.from === null) swap(parent);
-  else history.back();
+  else back(1);
+}
+
+/** Leaves everything opened since the city panel, for that panel as it was. False if already on the way. */
+export function close(): boolean {
+  if (here.home) return back(here.home);
+  // Opened on a shared link: there is no city panel behind this. Back can still undo it.
+  go({ kind: "city" });
+  return true;
+}
+
+function back(steps: number): boolean {
+  if (performance.now() - asked < 1000) return false;
+  asked = performance.now();
+  history.go(-steps);
+  return true;
 }
