@@ -11,8 +11,8 @@
   --shadow:
     rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
 
-  --sans: "Figtree", system-ui, "Segoe UI", sans-serif;
-  --heading: "Figtree", system-ui, "Segoe UI", sans-serif;
+  --sans: "Geist", system-ui, "Segoe UI", sans-serif;
+  --heading: "Geist", system-ui, "Segoe UI", sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
   font: 18px/145% var(--sans);
