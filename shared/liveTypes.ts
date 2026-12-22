@@ -33,14 +33,25 @@ export interface Pattern {
   dist: number[];
 }
 
+/** When a set of trips runs. Dates are "20261225"; `days` is seven 0/1 flags from Monday. */
+export interface Service {
+  days: string;
+  from: string;
+  to: string;
+  added: string[];
+  removed: string[];
+}
+
 export interface RouteFile {
   id: string;
   shapes: ShapePoint[][];
   patterns: Pattern[];
   /** Seconds after the trip's start for each stop. */
   profiles: number[][];
-  /** trip id -> [pattern, profile, start in seconds after midnight] */
-  trips: Record<string, [number, number, number]>;
+  /** Only for routes without a live feed, where the page must work out what runs today. */
+  services?: Service[];
+  /** trip id -> [pattern, profile, start in seconds after midnight, service] */
+  trips: Record<string, [pattern: number, profile: number, start: number, service?: number]>;
 }
 
 /** [vehicle id, route id, trip id, lon, lat, bearing, fix time, stop sequence] */

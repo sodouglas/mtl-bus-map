@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Mode, NetworkRoute, Snapshot, StopRow, VehicleRow } from "../../shared/liveTypes";
+import { CITIES, type City } from "./cities";
 import { along, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { go } from "./view";
@@ -10,6 +11,7 @@ export interface Me {
 }
 
 interface Shared {
+  city: City;
   now: number;
   me: Me | null;
   routeById: Map<string, NetworkRoute>;
@@ -34,9 +36,15 @@ function lateText(late: number): string {
   return s === "ontime" || m === 0 ? "On time" : `${m} min ${s}`;
 }
 
+/** Black or white text, whichever reads better on a line's colour. */
+function ink(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 160 ? "#1b1b1b" : "#fff";
+}
+
 function Badge({ route }: { route: NetworkRoute }) {
   return (
-    <span className={`badge badge--${route.mode}`} style={{ background: route.color, color: route.id === "S1" ? "#1b1b1b" : "#fff" }}>
+    <span className={`badge badge--${route.mode}`} style={{ background: route.color, color: ink(route.color) }}>
       {route.short}
     </span>
   );
@@ -50,7 +58,8 @@ function Back({ to, children }: { to: () => void; children: ReactNode }) {
   );
 }
 
-function Fresh({ asOf, now, failing }: { asOf: number | undefined; now: number; failing: boolean }) {
+function Fresh({ city, asOf, now, failing }: { city: City; asOf: number | undefined; now: number; failing: boolean }) {
+  if (!city.live) return <p className="fresh">Scheduled times, not live. {city.agency} doesn't publish where its metro trains are, so delays and closures won't show here.</p>;
   if (!asOf) return <p className="fresh">{failing ? "Can't reach the live feed. Retrying." : "Connecting to the live feed…"}</p>;
   const age = Math.max(0, Math.round(now - asOf));
   return (
@@ -71,6 +80,7 @@ export function CityPanel(p: Shared & {
   setHidden: (m: Set<Mode>) => void;
   locate: () => Promise<string | null>;
   onHelp: () => void;
+  ready: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -113,16 +123,24 @@ export function CityPanel(p: Shared & {
 
   return (
     <>
-      <h1>Toronto, right now</h1>
-      <div className="modes" role="group" aria-label="Show or hide">
+      <div className="tabs cities" role="group" aria-label="City">
+        {Object.values(CITIES).map((c) => (
+          <button key={c.id} type="button" aria-pressed={c === p.city} onClick={() => go({ kind: "city" }, c)}>{c.name}</button>
+        ))}
+      </div>
+      <h1>{p.city.live ? `${p.city.name}, right now` : `${p.city.name} metro, on schedule`}</h1>
+      {!p.city.live && (
+        <p className="lead">{p.trains ? <><b>{p.trains} trains</b> should be running right now.</> : p.ready ? "No trains are scheduled right now." : "Loading the timetable…"}</p>
+      )}
+      {p.city.live && <div className="modes" role="group" aria-label="Show or hide">
         {MODES.map(([m, label]) => (
           <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
             <i style={{ background: MODE_COLOR[m] }} aria-hidden />
             <b>{p.vehicles ? counts[m].toLocaleString("en-CA") : "–"}</b> {label}
           </button>
         ))}
-      </div>
-      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
+      </div>}
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -134,7 +152,7 @@ export function CityPanel(p: Shared & {
             </li>
           ))}
           {found.stops.map((s) => stopRow(s))}
-          {!found.routes.length && !found.stops.length && <li className="note">Nothing matches. Try a street name, like “Spadina”.</li>}
+          {!found.routes.length && !found.stops.length && <li className="note">Nothing matches. Try a name like “{p.city.live ? "Spadina" : "Berri"}”.</li>}
         </ul>
       ) : nearby ? (
         <>
@@ -143,11 +161,11 @@ export function CityPanel(p: Shared & {
         </>
       ) : (
         <>
-          <button type="button" className="primary" onClick={() => void p.locate().then(setMessage)}>Show stops near me</button>
+          <button type="button" className="primary" onClick={() => void p.locate().then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>
           {message && <p className="note" role="status">{message}</p>}
-          <h2>Streetcars and trains</h2>
+          <h2>{p.city.live ? "Streetcars and trains" : "Lines"}</h2>
           <div className="chips">
-            {p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short) && r.id !== "S5").map((r) => (
+            {p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short) && !(p.city.live && r.id === "S5")).map((r) => (
               <button key={r.id} type="button" onClick={() => go({ kind: "route", route: r.id, dir: 0 })} aria-label={`${r.short} ${r.name}`}>
                 <Badge route={r} />
               </button>
@@ -155,8 +173,8 @@ export function CityPanel(p: Shared & {
           </div>
         </>
       )}
-      <Fresh asOf={p.vehicles?.t} now={p.now} failing={p.failing} />
-      <button type="button" className="link" onClick={p.onHelp}>How this works</button>
+      <Fresh city={p.city} asOf={p.vehicles?.t} now={p.now} failing={p.failing} />
+      {p.city.live && <button type="button" className="link" onClick={p.onHelp}>How this works</button>}
     </>
   );
 }
@@ -188,11 +206,11 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
       </div>
       {!p.ready ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : "TTC isn't sending current predictions for this route, so we can't show its vehicles. It may still be running."}</p> : (
         <>
-          <p className="summary">
+          {p.city.live && <p className="summary">
             {long || bunched ? (
               <>{long > 0 && <span className="k k--long">{long} long {long === 1 ? "gap" : "gaps"}</span>}{bunched > 0 && <span className="k k--bunched">{bunched} bunched</span>}</>
             ) : "Evenly spaced right now."}
-          </p>
+          </p>}
           <ol className="strip">
             {ordered.map((v) => {
               const gap = gapOf.get(v);
@@ -201,24 +219,24 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
               return (
                 <li key={v.trip}>
                   {gap && (
-                    <p className={`gap gap--${gap.kind}`}>
-                      {gap.kind === "bunched" ? "Bunched: " : ""}{gap.actual < 60 ? "under 1" : Math.round(gap.actual / 60)} min behind
-                      <span> · {Math.round(gap.scheduled / 60)} scheduled</span>
+                    <p className={`gap gap--${p.city.live ? gap.kind : "normal"}`}>
+                      {p.city.live && gap.kind === "bunched" ? "Bunched: " : ""}{gap.actual < 60 ? "under 1" : Math.round(gap.actual / 60)} min behind
+                      {p.city.live && <span> · {Math.round(gap.scheduled / 60)} scheduled</span>}
                     </p>
                   )}
                   <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: v.trip, stop: null })}>
-                    <i className={`dot dot--${statusOf(v.late)}`} aria-hidden />
+                    <i className={`dot${v.scheduled ? "" : ` dot--${statusOf(v.late)}`}`} style={v.scheduled ? { background: route.color } : undefined} aria-hidden />
                     <span className="row-main">{stop ? tidy(stop[1]) : "On route"}<small>to {headed(v)}</small></span>
-                    <span className="row-side">{lateText(v.late)}</span>
+                    <span className="row-side">{v.scheduled ? due(next[1] - p.now) : lateText(v.late)}</span>
                   </button>
                 </li>
               );
             })}
           </ol>
-          {waiting > 0 && <p className="note">{waiting} more waiting to leave the first stop.</p>}
+          {waiting > 0 && <p className="note">{p.city.live ? `${waiting} more waiting to leave the first stop.` : `${waiting} more leave in the next 45 min.`}</p>}
         </>
       )}
-      <Fresh asOf={p.asOf} now={p.now} failing={p.failing} />
+      <Fresh city={p.city} asOf={p.asOf} now={p.now} failing={p.failing} />
     </>
   );
 }
@@ -254,7 +272,7 @@ export function StopPanel(p: Shared & { stop: StopRow | null; lives: Map<string,
       {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : (
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
-      {!p.ready ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">Nothing is predicted here in the live feed right now.</p> : (
+      {!p.ready ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">{p.city.live ? "Nothing is predicted here in the live feed right now." : "No trains are scheduled here in the next 45 minutes."}</p> : (
         <ul className="list arrivals">
           {sorted.map((g) => {
             const wait = g.next[0].time - p.now;
@@ -264,7 +282,7 @@ export function StopPanel(p: Shared & { stop: StopRow | null; lives: Map<string,
                   <Badge route={g.route} />
                   <span className="row-main">
                     {g.head}
-                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : "no other in the feed yet"}</small>
+                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : p.city.live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
                   </span>
                   <span className={`eta${walk !== null && walk > wait ? " eta--missed" : ""}`}>{due(wait)}</span>
                 </button>
@@ -273,7 +291,7 @@ export function StopPanel(p: Shared & { stop: StopRow | null; lives: Map<string,
           })}
         </ul>
       )}
-      <Fresh asOf={p.asOf} now={p.now} failing={p.failing} />
+      <Fresh city={p.city} asOf={p.asOf} now={p.now} failing={p.failing} />
     </>
   );
 }
@@ -302,7 +320,7 @@ export function TripPanel(p: Shared & {
       <>
         {back}
         <h1>This trip has ended</h1>
-        <p className="note">It has left the live feed. Go back to pick the next one.</p>
+        <p className="note">{p.city.live ? "It has left the live feed." : "It has reached its last station."} Go back to pick the next one.</p>
       </>
     );
   }
@@ -331,6 +349,7 @@ export function TripPanel(p: Shared & {
 
       <section className="hero" aria-live="off">
         <p className="hero-time">{wait === null ? "Passed" : due(wait)}</p>
+        {v.scheduled && <p className="hero-kind">Scheduled, not live</p>}
         <p className="hero-where">
           {wait === null ? `It has gone by ${tidy(stop[1])}.` : <>{!v.started ? "Waiting to leave its first stop" : toStop > 20 ? `${formatDistance(toStop)} away` : "Arriving"}{p.chosen ? "" : `, next stop ${tidy(stop[1])}`}</>}
         </p>
@@ -372,7 +391,9 @@ export function TripPanel(p: Shared & {
       </ol>
 
       <p className="fresh">
-        {v.gpsAt
+        {v.scheduled
+          ? <>This is where the timetable puts the train. {p.city.agency} doesn't publish real positions, so a delay won't show here. Times are to the nearest minute.</>
+          : v.gpsAt
           ? <><i aria-hidden /> GPS from {Math.max(0, Math.round(p.now - v.gpsAt))} s ago. Movement since then is estimated. {lateText(v.late)}.</>
           : <>{v.offRoute ? "Its GPS isn't on the route right now." : `No GPS for this ${route.mode === "subway" ? "train" : "vehicle"}.`} Position is estimated from TTC's predicted arrivals.</>}
       </p>

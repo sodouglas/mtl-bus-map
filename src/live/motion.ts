@@ -151,6 +151,8 @@ export interface Live {
   /** False while it waits at its first stop. */
   started: boolean;
   late: number;
+  /** From the timetable, not a live feed: never present it as live. */
+  scheduled?: boolean;
 }
 
 const FINISHED_AFTER = 120;

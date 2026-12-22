@@ -1,19 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Mode, NetworkRoute, Snapshot, StopRow, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
+import type { City } from "./cities";
 import { loadNetwork, loadStops, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, RoutePanel, StopPanel, TripPanel, type Me } from "./panels";
 import { Scene, type Camera, type Focus } from "./scene";
-import { go, parseView, type View } from "./view";
+import { go, parseCity, parseView, type View } from "./view";
 
-const SUBWAY = "S1 S2 S4 S6";
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_STOPS: StopRow[] = [];
 const NO_LIVES: Live[] = [];
 
 export function LiveApp() {
+  const [city, setCity] = useState(() => parseCity(location.hash));
+  useEffect(() => {
+    const read = () => setCity(parseCity(location.hash));
+    addEventListener("hashchange", read);
+    return () => removeEventListener("hashchange", read);
+  }, []);
+  // A new city is a new map, so nothing from the old one can linger.
+  return <CityApp key={city.id} city={city} />;
+}
+
+function CityApp({ city }: { city: City }) {
   const [view, setView] = useState<View>(() => parseView(location.hash));
   useEffect(() => {
     const read = () => setView(parseView(location.hash));
@@ -21,8 +32,8 @@ export function LiveApp() {
     return () => removeEventListener("hashchange", read);
   }, []);
 
-  const network = useLoaded(loadNetwork);
-  const stopFile = useLoaded(loadStops);
+  const network = useLoaded(loadNetwork, city);
+  const stopFile = useLoaded(loadStops, city);
   const routes = network.value?.routes ?? NO_ROUTES;
   const stops = stopFile.value ?? NO_STOPS;
   const routeById = useMemo(() => new Map(routes.map((r) => [r.id, r])), [routes]);
@@ -33,7 +44,7 @@ export function LiveApp() {
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
-  const [intro, setIntro] = useState(() => view.kind === "city" && !liveIntroSeen());
+  const [intro, setIntro] = useState(() => city.live && view.kind === "city" && !liveIntroSeen());
   const closeIntro = useCallback(() => {
     rememberLiveIntro();
     setIntro(false);
@@ -41,23 +52,23 @@ export function LiveApp() {
 
   // Which routes this view needs, and so which feeds to ask for.
   const ids =
-    view.kind === "city" ? SUBWAY
+    view.kind === "city" ? city.trains
     : view.kind === "stop" ? (stopById.get(view.stop)?.[4] ?? []).join(" ")
     : view.route;
-  const paths = [...new Set(["/vehicles", ...ids.split(" ").filter(Boolean).map((id) => (id.startsWith("S") ? "/subway" : `/route/${id}`))])].join(" ");
+  const paths = !city.live ? "" : [...new Set(["/vehicles", ...ids.split(" ").filter(Boolean).map((id) => (id.startsWith("S") ? "/subway" : `/route/${id}`))])].join(" ");
   const feeds = useFeeds(paths);
-  const { lives, ready } = useLives(ids, feeds);
+  const { lives, ready } = useLives(city, ids, feeds, now);
 
   const box = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   useEffect(() => {
-    const s = new Scene(box.current!);
+    const s = new Scene(box.current!, city);
     s.onCamera = setCamera;
     s.onPick = (p) => go("stop" in p ? { kind: "stop", stop: p.stop } : { kind: "trip", route: p.route, trip: p.trip, stop: null });
     // Handing React an object that wraps a WebGL map: it can only exist after mount.
     setScene(s);
     return () => s.destroy();
-  }, []);
+  }, [city]);
 
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setStops(stops), [scene, stops]);
@@ -84,7 +95,7 @@ export function LiveApp() {
     const d = dir ?? trip?.pattern.dir;
     return d === undefined ? NO_LIVES : routeLives.filter((v) => v.pattern.dir === d);
   }, [routeLives, dir, trip]);
-  const feedTime = routeId ? feeds.data[routeId.startsWith("S") ? "/subway" : `/route/${routeId}`]?.t : undefined;
+  const feedTime = !city.live ? Math.floor(now / 30) * 30 : routeId ? feeds.data[routeId.startsWith("S") ? "/subway" : `/route/${routeId}`]?.t : undefined;
   const gaps = useMemo(() => (dir === null || !feedTime ? [] : findGaps(sameWay, feedTime)), [sameWay, dir, feedTime]);
 
   // The rider's stop: the one in the URL, or the vehicle's next one.
@@ -121,7 +132,7 @@ export function LiveApp() {
         navigator.geolocation.getCurrentPosition(
           (p) => {
             const at = { lon: p.coords.longitude, lat: p.coords.latitude };
-            if (metres(at.lon, at.lat, -79.38, 43.7) > 45_000) return done("You're outside the TTC area. Search for a stop instead.");
+            if (metres(at.lon, at.lat, ...city.centre) > city.reach) return done(`You're outside the ${city.agency} area. Search for a stop instead.`);
             setMe(at);
             done(null);
           },
@@ -129,20 +140,20 @@ export function LiveApp() {
           { timeout: 8000, maximumAge: 60_000 },
         );
       }),
-    [],
+    [city],
   );
 
   const error = network.error ?? stopFile.error;
-  const shared = { now, me, routeById, stopById, failing: feeds.failing };
+  const shared = { city, now, me, routeById, stopById, failing: feeds.failing };
 
   return (
     <div className="live">
-      <div className="map" ref={box} aria-label="Live 3D map of Toronto transit" />
+      <div className="map" ref={box} aria-label={`${city.live ? "Live" : "Scheduled"} 3D map of ${city.name} transit`} />
       <main className="panel">
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} stops={stops} vehicles={vehicles} trains={[...lives.values()].flat().filter((v) => v.started).length} hidden={hidden} setHidden={setHidden} locate={locate} onHelp={() => setIntro(true)} />
+          <CityPanel {...shared} routes={routes} stops={stops} vehicles={vehicles} trains={[...lives.values()].flat().filter((v) => v.started).length} hidden={hidden} setHidden={setHidden} locate={locate} ready={ready} onHelp={() => setIntro(true)} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} gaps={gaps} ready={ready} asOf={feedTime} />
         ) : view.kind === "stop" ? (

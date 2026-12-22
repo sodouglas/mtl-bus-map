@@ -4,6 +4,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Mode, NetworkRoute, StopRow, VehicleRow } from "../../shared/liveTypes";
 import { mapStyle } from "./mapStyle";
 import { along, distanceAt, metres, type Gap, type Live, type Status, statusOf } from "./motion";
+import type { City } from "./cities";
 import { SIZE, VehicleLayer, metresPerPixel, type Car } from "./vehicles3d";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -47,7 +48,8 @@ export class Scene {
   onCamera: (c: Camera) => void = () => undefined;
 
   private readonly map: maplibregl.Map;
-  private readonly layer = new VehicleLayer();
+  private readonly layer: VehicleLayer;
+  private readonly city: City;
   private ready = false;
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
@@ -66,20 +68,22 @@ export class Scene {
   private readonly me: maplibregl.Marker;
   private timer = 0;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, city: City) {
+    this.city = city;
+    this.layer = new VehicleLayer(city.centre);
     const dark = matchMedia("(prefers-color-scheme: dark)");
     this.map = new maplibregl.Map({
       container,
       style: mapStyle(dark.matches),
-      center: [-79.385, 43.668],
-      zoom: container.clientWidth < 768 ? 11.2 : 12.2,
+      center: city.centre,
+      zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       pitch: 35,
       bearing: -17,
       maxPitch: 72,
       minZoom: 9.5,
       attributionControl: false,
     });
-    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Transit data: TTC, Open Government Licence – Toronto" }), "bottom-right");
+    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: city.credit }), "bottom-right");
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
 
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
@@ -115,7 +119,7 @@ export class Scene {
     const firstLabel = "street-names";
     for (const id of ["network", "focus", "gaps", "stops", "focus-stops"]) this.map.addSource(id, { type: "geojson", data: empty });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
-    this.map.addLayer({ id: "network", type: "line", source: "network", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "subway", 3, "streetcar", 1.6, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.22, 0.55] } }, "buildings");
+    this.map.addLayer({ id: "network", type: "line", source: "network", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "subway", 3, "streetcar", 1.6, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.22, this.city.live ? 0.55 : 0.4] } }, "buildings");
     this.map.addLayer({ id: "focus", type: "line", source: "focus", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": wide(3, 9), "line-opacity": 0.4 } }, "buildings");
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     this.map.addLayer(this.layer, firstLabel);
@@ -265,7 +269,7 @@ export class Scene {
     this.setCamera("free");
     const phone = this.map.getContainer().clientWidth < 768;
     const { top, bottom } = this.padding();
-    this.map.easeTo({ center: [-79.385, phone ? 43.66 : 43.668], zoom: phone ? 11.2 : 12.2, pitch: 35, bearing: -17, offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: calm() ? 0 : 1400 });
+    this.map.easeTo({ center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], pitch: 35, bearing: -17, offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: calm() ? 0 : 1400 });
   }
 
   showRoute(route: NetworkRoute): void {
@@ -308,8 +312,10 @@ export class Scene {
     return d;
   }
 
+  private size = (mode: Mode) => (mode === "subway" ? this.city.train : SIZE[mode]);
+
   private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Car[]): void {
-    const [cars, len, width, height] = SIZE[mode];
+    const [cars, len, width, height] = this.size(mode);
     const mpp = metresPerPixel(this.map);
     const want = { subway: 20, streetcar: 15, bus: 9 }[mode] * boost;
     const long = Math.max(1, (want * mpp) / (cars * len));
@@ -335,7 +341,7 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : STATUS_COLOR[statusOf(v.late)], mine ? 4.5 : f.trip ? 1.4 : 1.8, cars);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : v.scheduled ? f.route.color : STATUS_COLOR[statusOf(v.late)], mine ? 4.5 : f.trip ? 1.4 : 1.8, cars);
       }
       if (f.trip) this.follow(f, f.trip, now);
     } else {
@@ -343,7 +349,7 @@ export class Scene {
       for (const m of this.movers.values()) {
         if (this.hiddenModes.has(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
-        const [n, len, width, height] = SIZE[m.mode];
+        const [n, len, width, height] = this.size(m.mode);
         const length = Math.max(n * len, (m.mode === "bus" ? 6 : 11) * mpp);
         const fat = Math.max(1, (m.mode === "bus" ? 2.4 : 3.2) * mpp / width);
         cars.push({ lon, lat, bearing: m.bearing, length, width: width * fat, height: height * Math.min(fat, 6), color: m.color });
@@ -352,7 +358,7 @@ export class Scene {
       if (!this.hiddenModes.has("subway")) {
         for (const { route, live, color } of this.trains) {
           if (!live.started) continue;
-          this.place(route, live, this.eased(live, now, dt), "subway", color, 1, cars);
+          this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.7, cars);
         }
       }
     }
@@ -370,7 +376,7 @@ export class Scene {
     const p = along(v.shape, d);
     const left = f.stopAt === null ? null : f.stopAt - d;
     this.layer.trail = left !== null && left > 5 ? { from: d, to: f.stopAt! } : null;
-    this.tag.getElement().textContent = left === null || left < 5 ? f.route.short : `${f.route.short} · ${formatDistance(left)}`;
+    this.tag.getElement().textContent = [f.route.short, v.scheduled && "scheduled", left !== null && left >= 5 && formatDistance(left)].filter(Boolean).join(" · ");
     this.tag.setLngLat([p.lon, p.lat]).addTo(this.map);
 
     if (this.camera === "ride") {

@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "process-gtfs": "tsx scripts/process-gtfs.ts",
     "dev:fresh": "npm run process-gtfs && npm run dev",
-    "process-live": "tsx scripts/process-live-ttc.ts",
+    "process-live": "tsx scripts/process-live.ts",
     "deploy-live": "npm run process-live && npm run build && npx wrangler@4 deploy --config workers/live/wrangler.toml",
     "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\""
   },

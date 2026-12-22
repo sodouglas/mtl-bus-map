@@ -73,6 +73,8 @@ input::placeholder { color: var(--dim); }
 .tabs button, .cam button { min-height: 38px; padding: 4px 8px; border-radius: 8px; font-size: 14px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 .tabs [aria-pressed="true"], .cam [aria-pressed="true"] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.16); }
 .cam { margin: 14px 0; }
+.cities { margin-bottom: 14px; }
+.hero-kind { width: fit-content; margin: 2px 0 4px; padding: 2px 8px; border: 1px dashed var(--dim); border-radius: 6px; font-size: 13px; font-weight: 600; }
 
 .summary { display: flex; gap: 14px; margin: 14px 0 6px; font-weight: 600; }
 .k--long { color: var(--late); }

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
+import type { City } from "./cities";
 import { buildLive, type Live } from "./motion";
+import { scheduledLives } from "./schedule";
 
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/$/, "");
-const FILES = `${import.meta.env.BASE_URL}live/ttc`;
+const FILES = `${import.meta.env.BASE_URL}live`;
 
 const cache = new Map<string, Promise<unknown>>();
 function file<T>(path: string): Promise<T> {
@@ -20,22 +22,22 @@ function file<T>(path: string): Promise<T> {
   return p;
 }
 
-export const loadNetwork = () => file<NetworkFile>("network.json");
-export const loadStops = () => file<StopRow[]>("stops.json");
-export const loadRoute = (id: string) => file<RouteFile>(`routes/${id}.json`);
+export const loadNetwork = (city: City) => file<NetworkFile>(`${city.files}/network.json`);
+export const loadStops = (city: City) => file<StopRow[]>(`${city.files}/stops.json`);
+const loadRoute = (city: City, id: string) => file<RouteFile>(`${city.files}/routes/${id}.json`);
 
-export function useLoaded<T>(load: () => Promise<T>): { value: T | null; error: string | null } {
+export function useLoaded<T>(load: (city: City) => Promise<T>, city: City): { value: T | null; error: string | null } {
   const [state, setState] = useState<{ value: T | null; error: string | null }>({ value: null, error: null });
   useEffect(() => {
     let live = true;
-    load().then(
+    load(city).then(
       (value) => live && setState({ value, error: null }),
       (e: Error) => live && setState({ value: null, error: e.message }),
     );
     return () => {
       live = false;
     };
-  }, [load]);
+  }, [load, city]);
   return state;
 }
 
@@ -106,13 +108,16 @@ export function useFeeds(paths: string): Feeds {
   return feeds;
 }
 
-/** Every running trip on the given routes, positioned. `ids` is a space-separated list. */
-export function useLives(ids: string, feeds: Feeds): { lives: Map<string, Live[]>; ready: boolean } {
+/**
+ * Every running trip on the given routes, positioned. `ids` is a space-separated list.
+ * `now` only matters without a live feed, where it is read twice a minute.
+ */
+export function useLives(city: City, ids: string, feeds: Feeds, now: number): { lives: Map<string, Live[]>; ready: boolean } {
   const [files, setFiles] = useState<Record<string, RouteFile>>({});
   useEffect(() => {
     let live = true;
     for (const id of ids.split(" ").filter(Boolean)) {
-      loadRoute(id).then(
+      loadRoute(city, id).then(
         (f) => live && setFiles((all) => (all[id] ? all : { ...all, [id]: f })),
         () => undefined,
       );
@@ -120,14 +125,19 @@ export function useLives(ids: string, feeds: Feeds): { lives: Map<string, Live[]
     return () => {
       live = false;
     };
-  }, [ids]);
+  }, [city, ids]);
 
+  const tick = city.live ? 0 : Math.floor(now / 30) * 30;
   return useMemo(() => {
     const lives = new Map<string, Live[]>();
     const vehicles = feeds.data["/vehicles"] as Snapshot<VehicleRow> | undefined;
     const fixes = new Map(vehicles?.rows.map((r) => [r[2], r]));
     const list = ids.split(" ").filter(Boolean);
     for (const id of list) {
+      if (!city.live) {
+        if (files[id]) lives.set(id, scheduledLives(files[id], tick));
+        continue;
+      }
       const all = id.startsWith("S") ? "/subway" : `/route/${id}`;
       const trips = feeds.data[all] as Snapshot<TripRow> | undefined;
       const routeFile = files[id];
@@ -142,5 +152,5 @@ export function useLives(ids: string, feeds: Feeds): { lives: Map<string, Live[]
       lives.set(id, out);
     }
     return { lives, ready: list.every((id) => lives.has(id)) };
-  }, [ids, files, feeds]);
+  }, [city, ids, files, feeds, tick]);
 }

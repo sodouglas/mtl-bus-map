@@ -14,20 +14,22 @@ npm run build            # TypeScript check + Vite build → dist/
 npm run lint             # ESLint (flat config)
 npm run preview          # Preview production build
 npm run process-gtfs     # Download STM GTFS zip, process → public/routes-data.json
-npm run process-live     # Download TTC schedules → public/live/ttc/ (needed by live.html)
+npm run process-live     # Download TTC and STM schedules → public/live/{ttc,stm}/ (needed by live.html)
 npm test                 # node:test via tsx: motion maths and the live poller
 ```
 
 ## Live page (`live.html`, `src/live/`)
 
-A separate prototype page: live 3D TTC vehicles (MapLibre base map + a Three.js custom layer). In dev, `vite.config.ts` serves `/api/ttc/*` with the same poller the Worker uses. Behind a proxy, start Vite with `NODE_USE_ENV_PROXY=1`.
+A separate prototype page: live 3D TTC vehicles, and the STM metro run from its timetable (MapLibre base map + a Three.js custom layer). In dev, `vite.config.ts` serves `/api/ttc/*` with the same poller the Worker uses. Behind a proxy, start Vite with `NODE_USE_ENV_PROXY=1`.
 
-- `scripts/process-live-ttc.ts` — static schedules. Surface routes must use TTC's "Surface Routes and Schedules for BusTime" file: the live feed's trip IDs match it and almost nothing in the file `process-gtfs` uses. Rapid transit comes from "Merged GTFS" and its IDs are prefixed `S`.
+- `scripts/process-live.ts` — static schedules. Surface routes must use TTC's "Surface Routes and Schedules for BusTime" file: the live feed's trip IDs match it and almost nothing in the file `process-gtfs` uses. Rapid transit comes from "Merged GTFS" and its IDs are prefixed `S`.
 - `shared/ttcPoller.ts` — the only code that calls TTC. One instance serves everyone; feeds refresh about every 30 s upstream, so never poll faster, and never call TTC from the browser.
 - `workers/live/` — Cloudflare Worker + a single Durable Object around the poller. The page finds it through `VITE_LIVE_API` at build time.
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
 - `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` — UI. Views live in the URL hash (`view.ts`).
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
+- Montréal (`#/montreal/...`) has no live source: STM publishes no metro positions or predictions. `src/live/schedule.ts` works out which trips run now. Never present it as live. What differs per city is in `src/live/cities.ts`.
+- Schedule files expire (STM's runs to 2027-03-21), so rerun `process-live` and redeploy regularly.
 
 ```bash
 npm run deploy-live      # Schedules + build + Worker. Needs `npx wrangler login` once

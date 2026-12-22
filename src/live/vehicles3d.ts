@@ -4,20 +4,11 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
 
-const ORIGIN = { lon: -79.3832, lat: 43.6532 };
 const EARTH = 40075016.686;
 const mercX = (lon: number) => (180 + lon) / 360;
 const mercY = (lat: number) => (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / 360;
-const UNIT = 1 / (EARTH * Math.cos((ORIGIN.lat * Math.PI) / 180));
-const OX = mercX(ORIGIN.lon);
-const OY = mercY(ORIGIN.lat);
-
-/** Metres east and north of downtown. */
-const local = (lon: number, lat: number): [number, number] => [(mercX(lon) - OX) / UNIT, (OY - mercY(lat)) / UNIT];
-
-/** Real dimensions in metres: [cars, length of each, width, height]. */
-export const SIZE: Record<Mode, [number, number, number, number]> = {
-  subway: [6, 23, 3.1, 3.6],
+/** Real dimensions in metres: [cars, length of each, width, height]. Trains differ by city. */
+export const SIZE: Record<Exclude<Mode, "subway">, [number, number, number, number]> = {
   streetcar: [5, 6, 2.5, 3.8],
   bus: [1, 12.2, 2.6, 3.2],
 };
@@ -69,11 +60,18 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly mesh: THREE.InstancedMesh;
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private ribbonShape: ShapePoint[] | null = null;
-  private readonly model = new THREE.Matrix4().makeTranslation(OX, OY, 0).scale(new THREE.Vector3(UNIT, -UNIT, UNIT));
+  private readonly model: THREE.Matrix4;
+  /** Metres east and north of the city centre: small numbers, so the GPU keeps its precision. */
+  private readonly local: (lon: number, lat: number) => [number, number];
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
 
-  constructor() {
+  constructor([lon0, lat0]: [number, number]) {
+    const unit = 1 / (EARTH * Math.cos((lat0 * Math.PI) / 180));
+    const ox = mercX(lon0);
+    const oy = mercY(lat0);
+    this.local = (lon, lat) => [(mercX(lon) - ox) / unit, (oy - mercY(lat)) / unit];
+    this.model = new THREE.Matrix4().makeTranslation(ox, oy, 0).scale(new THREE.Vector3(unit, -unit, unit));
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb4b9c2, 2.9));
     const sun = new THREE.DirectionalLight(0xffffff, 1.9);
     sun.position.set(-0.6, -0.8, 1.4);
@@ -129,7 +127,7 @@ export class VehicleLayer implements CustomLayerInterface {
     if (shape === this.ribbonShape) return;
     this.ribbonShape = shape;
 
-    const pts = shape.map((p) => local(p[0], p[1]));
+    const pts = shape.map((p) => this.local(p[0], p[1]));
     const position: number[] = [];
     const side: number[] = [];
     const along: number[] = [];
@@ -161,7 +159,7 @@ export class VehicleLayer implements CustomLayerInterface {
     const n = Math.min(this.cars.length, MAX_CARS);
     for (let i = 0; i < n; i++) {
       const c = this.cars[i];
-      const [x, y] = local(c.lon, c.lat);
+      const [x, y] = this.local(c.lon, c.lat);
       this.dummy.position.set(x, y, 0);
       this.dummy.rotation.z = (-c.bearing * Math.PI) / 180;
       this.dummy.scale.set(c.width, c.length, c.height);
