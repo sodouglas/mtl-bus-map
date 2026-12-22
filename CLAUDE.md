@@ -23,6 +23,7 @@ npm test                 # node:test via tsx: motion maths and the live poller
 A separate prototype page: live 3D TTC vehicles, and the STM metro run from its timetable (MapLibre base map + a Three.js custom layer). In dev, `vite.config.ts` serves `/api/ttc/*` with the same poller the Worker uses. Behind a proxy, start Vite with `NODE_USE_ENV_PROXY=1`.
 
 - `scripts/process-live.ts` — static schedules. Surface routes must use TTC's "Surface Routes and Schedules for BusTime" file: the live feed's trip IDs match it and almost nothing in the file `process-gtfs` uses. Rapid transit comes from "Merged GTFS" and its IDs are prefixed `S`.
+- If an agency's site refuses the download, `process-live` retries, then reuses the files the Worker already serves. STM refuses Cloudflare's builders now and then. Pull request previews are configured under `[previews]` in `wrangler.toml`.
 - `shared/ttcPoller.ts` — the only code that calls TTC. One instance serves everyone; feeds refresh about every 30 s upstream, so never poll faster, and never call TTC from the browser.
 - `workers/live/` — Cloudflare Worker + a single Durable Object around the poller. The page finds it through `VITE_LIVE_API` at build time.
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
