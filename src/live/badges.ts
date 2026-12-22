@@ -8,9 +8,13 @@ export function ink(hex: string): string {
   return r * 0.299 + g * 0.587 + b * 0.114 > 160 ? "#1b1b1b" : "#fff";
 }
 
-/** The white label of the chosen stop. Its middle stretches to fit the text. */
+/**
+ * The white label of the chosen stop. Its middle stretches to fit the text, but can't shrink: it must
+ * stay shorter than one line plus padding, or the text sits too low. The padding is uneven because
+ * the map leaves more room above Geist's capitals than below them.
+ */
 export function pill(): [ImageData, Partial<StyleImageMetadata>] {
-  const [w, h] = [72, 56];
+  const [w, h] = [72, 48];
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [w, h];
   const c = canvas.getContext("2d")!;
@@ -18,7 +22,7 @@ export function pill(): [ImageData, Partial<StyleImageMetadata>] {
   c.beginPath();
   c.roundRect(0, 0, w, h, h / 2);
   c.fill();
-  return [c.getImageData(0, 0, w, h), { pixelRatio: 2, stretchX: [[34, 38]], stretchY: [[27, 29]], content: [22, 10, w - 22, h - 10] }];
+  return [c.getImageData(0, 0, w, h), { pixelRatio: 2, stretchX: [[34, 38]], stretchY: [[23, 25]], content: [22, 8, w - 22, h - 12] }];
 }
 
 /** A row of round badges at twice their shown size (18 px, 3 px apart). */
@@ -39,7 +43,7 @@ export function badgeStrip(routes: NetworkRoute[]): ImageData {
     c.arc(x, size / 2, size / 2, 0, 2 * Math.PI);
     c.fill();
     c.fillStyle = ink(r.color);
-    c.fillText(r.short, x, size / 2 + 1.5);
+    c.fillText(r.short, x, size / 2 + 2.2);
   });
   return c.getImageData(0, 0, canvas.width, canvas.height);
 }
