@@ -6,6 +6,8 @@ interface Props {
   /** At least one slide. Image paths are relative to the Vite base URL. */
   slides: WelcomeSlide[];
   onDismiss: () => void;
+  /** Small print under every slide. */
+  note?: string;
 }
 
 const MOBILE_QUERY = "(max-width: 767px)";
@@ -15,7 +17,7 @@ function assetUrl(path: string): string {
   return `${base}${path.replace(/^\/+/, "")}`;
 }
 
-export function WelcomeModal({ slides, onDismiss }: Props) {
+export function WelcomeModal({ slides, onDismiss, note }: Props) {
   const [step, setStep] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
@@ -114,6 +116,7 @@ export function WelcomeModal({ slides, onDismiss }: Props) {
           <p id="welcome-modal-body" className="welcome-modal__p">
             {slide.body}
           </p>
+          {note && <p className="welcome-modal__note">{note}</p>}
         </div>
 
         <div className="welcome-modal__footer">

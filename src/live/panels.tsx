@@ -178,7 +178,10 @@ export function CityPanel(p: Shared & {
     <>
       <h1 className="count">{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? `No trains are ${p.city.live ? "running" : "scheduled"} right now` : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
       {!p.city.live && <p className="note">Metro trains follow the timetable, because {p.city.agency} doesn't publish where they are.{p.missing && " Live buses and service alerts aren't available right now."}</p>}
-      <input type="search" className="keep" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
+      <div className="find keep">
+        <input type="search" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
+        {!found && !nearby && <button type="button" onClick={() => void p.locate("show").then(setMessage)} aria-label="Show stops near me">Near me</button>}
+      </div>
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -194,12 +197,12 @@ export function CityPanel(p: Shared & {
         </ul>
       ) : (
         <>
-          {nearby ? (
+          {nearby && (
             <>
               <h2>Closest stops</h2>
               <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
             </>
-          ) : <button type="button" className="quiet" onClick={() => void p.locate("show").then(setMessage)}>Show stops near me</button>}
+          )}
           {message && <p className="note" role="status">{message}</p>}
           <Alerts list={urgent} routeById={p.routeById} now={p.now} showLines />
           <h2>Lines<span>Trains</span></h2>
@@ -220,7 +223,8 @@ export function CityPanel(p: Shared & {
               <div className="chips">
                 {day.filter((r) => r.mode === "streetcar").map((r) => (
                   <button key={r.id} type="button" onClick={() => go({ kind: "route", route: r.id, dir: 0 })} aria-label={`${r.short} ${r.name}`}>
-                    <Badge route={r} />
+                    <i style={{ background: r.color }} aria-hidden />
+                    {r.short}
                   </button>
                 ))}
               </div>
@@ -231,12 +235,14 @@ export function CityPanel(p: Shared & {
       {!p.missing && <div className="modes" role="group" aria-label="Show on the map">
         {MODES.filter(([m]) => m !== "streetcar" || p.city.live).map(([m, label]) => (
           <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
-            <i style={{ background: MODE_COLOR[m] }} aria-hidden />
-            {label} <b>{p.vehicles || m === "subway" ? counts[m].toLocaleString("en-CA") : "–"}</b>
+            <span><i style={{ background: MODE_COLOR[m] }} aria-hidden />{label}</span> <b>{p.vehicles || m === "subway" ? counts[m].toLocaleString("en-CA") : "–"}</b>
           </button>
         ))}
       </div>}
-      <a className="quiet" href={`${import.meta.env.BASE_URL}map`}>Find a route between two places</a>
+      <a className="onward" href={`${import.meta.env.BASE_URL}map`}>
+        Find a route between two places
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+      </a>
     </>
   );
 }
@@ -419,9 +425,8 @@ export function TripPanel(p: Shared & {
 
   const neighbour = (label: string, n: Neighbour | null) => n && (
     <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: n.live.trip, stop: null })}>
-      <span className="row-main">{label}<small>to {headed(n.live)}</small></span>
-      <span className="row-side">{n.apart < 60 ? "under 1 min" : `${Math.round(n.apart / 60)} min`}</span>
-      <Chevron open={false} />
+      <span className="row-main">{label}{headed(n.live) !== headed(v) && <small>to {headed(n.live)}</small>}</span>
+      <b>{n.apart < 60 ? "<1 min" : `${Math.round(n.apart / 60)} min`}</b>
     </button>
   );
 
@@ -464,7 +469,7 @@ export function TripPanel(p: Shared & {
 
       <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
 
-      <h2>Next stops</h2>
+      <h2>Next stops<span>Arrives</span></h2>
       <ol className="stops">
         {shown.map((s) => (
           <li key={`${s.id} ${s.i}`}>
