@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # The live page's schedules expire, so refresh them even when nothing is merged.
+  schedule:
+    - cron: "0 9 * * 1"
 
 permissions:
   contents: read
@@ -25,9 +28,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run process-gtfs
-      # A TTC download problem should only cost the live page, not the whole site.
+      # On a merge, a TTC download problem should only cost the live page, not the whole site.
+      # On the weekly refresh, stop instead: the site already up has working schedules.
       - run: npm run process-live
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name != 'schedule' }}
       - run: npm test
       - run: npm run build
         env:
