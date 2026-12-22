@@ -26,6 +26,8 @@ export interface City {
   trainOn?: Record<string, Size>;
   /** The real vehicle on each rapid transit line, and on streetcar and bus routes. */
   models: Record<string, Vehicle>;
+  /** The colours on the agency's signs, by the colour in its schedule files, where the two differ. */
+  signs?: Record<string, string>;
   credit: string;
 }
 
@@ -36,6 +38,11 @@ export const CITIES: Record<City["id"], City> = {
     // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.
     trainOn: { S4: [4, 23, 3.1, 3.6], S5: [10, 6.16, 2.65, 3.6], S6: [4, 12.1, 2.65, 3.6] },
     models: { S1: "rocket", S2: "t1", S4: "rocket", S5: "freedom", S6: "citadis", streetcar: "outlook", bus: "ttc-bus" },
+    // From TTC's Signage and Wayfinding Standards (November 2023), 3.3: Lines 1, 2, 4, 5 and 6, then regular, express and night routes.
+    signs: {
+      "#d5c82b": "#f8c300", "#008000": "#00923f", "#b300b3": "#a21a68", "#ff8000": "#eb8738", "#808080": "#969594",
+      "#ed1c24": "#da251d", "#00a651": "#00923f", "#0054a6": "#024182",
+    },
     credit: "Transit data: TTC, Open Government Licence – Toronto",
   },
   montreal: {

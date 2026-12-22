@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StopRow } from "../../shared/liveTypes.ts";
-import { repeats, stationName, toPlaces, withoutStation } from "./stations.ts";
+import { repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
 
 const rows: StopRow[] = [
   ["10", "Spadina Station", -79.404, 43.6672, ["510"]],
@@ -25,6 +25,12 @@ test("a station's platforms become one place with every line", () => {
 test("the street stop outside a station stays its own place", () => {
   assert.equal(byStop.get("10")!.station, false);
   assert.equal(byStop.get("10")!.name, "Spadina Station");
+});
+
+test("a destination gives the sign's number and direction", () => {
+  assert.deepEqual(signOf("West - 94A Wellesley towards Ossington Station"), { number: "94A", way: "Westbound" });
+  assert.deepEqual(signOf("Yonge-University Line towards Finch Station"), { number: null, way: null });
+  assert.deepEqual(signOf("Northcliffe"), { number: null, way: null });
 });
 
 test("the same name far apart is two stations", () => {

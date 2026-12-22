@@ -27,7 +27,10 @@ function file<T>(path: string): Promise<T> {
   return p;
 }
 
-export const loadNetwork = (city: City) => file<NetworkFile>(`${city.files}/network.json`);
+export const loadNetwork = async (city: City): Promise<NetworkFile> => {
+  const network = await file<NetworkFile>(`${city.files}/network.json`);
+  return { ...network, routes: network.routes.map((r) => ({ ...r, color: city.signs?.[r.color.toLowerCase()] ?? r.color })) };
+};
 export const loadStops = (city: City) => file<StopRow[]>(`${city.files}/stops.json`);
 const loadRoute = (city: City, id: string) => file<RouteFile>(`${city.files}/routes/${id}.json`);
 

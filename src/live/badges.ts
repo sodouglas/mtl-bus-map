@@ -2,6 +2,12 @@
 import type { StyleImageMetadata } from "maplibre-gl";
 import type { NetworkRoute } from "../../shared/liveTypes";
 
+/** Bold and condensed, like the numbers on stop poles. TTC's own (Swiss 721) isn't free; this is close. */
+export const NUMBERS = '"Roboto Condensed", Geist, system-ui, sans-serif';
+
+/** Canvases don't wait for a font, so this must finish before the first badge is drawn. */
+export const numbersReady = () => document.fonts.load(`700 24px ${NUMBERS}`, "0").catch(() => []);
+
 /** Black or white text, whichever reads better on a line's colour. */
 export function ink(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -33,7 +39,7 @@ export function badgeStrip(routes: NetworkRoute[]): ImageData {
   canvas.width = Math.max(1, routes.length * step - 6);
   canvas.height = size;
   const c = canvas.getContext("2d")!;
-  c.font = "700 24px Geist, system-ui, sans-serif";
+  c.font = `700 27px ${NUMBERS}`;
   c.textAlign = "center";
   c.textBaseline = "middle";
   routes.forEach((r, i) => {
@@ -43,7 +49,7 @@ export function badgeStrip(routes: NetworkRoute[]): ImageData {
     c.arc(x, size / 2, size / 2, 0, 2 * Math.PI);
     c.fill();
     c.fillStyle = ink(r.color);
-    c.fillText(r.short, x, size / 2 + 2.2);
+    c.fillText(r.short, x, size / 2 + 2);
   });
   return c.getImageData(0, 0, canvas.width, canvas.height);
 }

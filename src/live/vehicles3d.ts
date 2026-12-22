@@ -3,7 +3,7 @@ import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
-import { ink } from "./badges";
+import { ink, NUMBERS } from "./badges";
 import { pieceGeometry, type Piece } from "./models";
 
 const EARTH = 40075016.686;
@@ -44,6 +44,8 @@ export interface Bullet {
   height: number;
   text: string;
   color: string;
+  /** A line's circle, rather than a route's plate. */
+  round: boolean;
   size: number;
 }
 
@@ -279,8 +281,8 @@ export class VehicleLayer implements CustomLayerInterface {
   }
 
   /** Where a badge is in the texture, drawing it the first time it's needed. */
-  private cell(text: string, color: string): number {
-    const key = `${text} ${color}`;
+  private cell(text: string, color: string, round: boolean): number {
+    const key = `${text} ${color} ${round}`;
     const known = this.cells.get(key);
     if (known !== undefined) return known;
     const i = this.cells.size % (CELLS * CELLS);
@@ -288,14 +290,15 @@ export class VehicleLayer implements CustomLayerInterface {
     const x = ((i % CELLS) + 0.5) * CELL;
     const y = (Math.floor(i / CELLS) + 0.5) * CELL;
     c.beginPath();
-    c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
+    if (round) c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
+    else c.roundRect(x - CELL / 2 + 3, y - 20, CELL - 6, 40, 8);
     c.fillStyle = color;
     c.fill();
     c.lineWidth = 4;
     c.strokeStyle = "rgb(20 23 28 / 0.75)";
     c.stroke();
     c.fillStyle = ink(color);
-    c.font = `700 ${text.length > 2 ? 25 : 36}px Geist, system-ui, sans-serif`;
+    c.font = `700 ${round ? 42 : 35}px ${NUMBERS}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, x, y + 2);
@@ -356,7 +359,7 @@ export class VehicleLayer implements CustomLayerInterface {
       const c = this.bullets[i];
       const [x, y] = this.local(c.lon, c.lat);
       position.setXYZ(i, x, y, c.height);
-      look.setXY(i, this.cell(c.text, c.color), c.size * this.map.getPixelRatio());
+      look.setXY(i, this.cell(c.text, c.color, c.round), c.size * this.map.getPixelRatio());
     }
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = true;

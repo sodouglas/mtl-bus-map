@@ -88,7 +88,7 @@ svg { flex: none; }
 .panel--small :is(.actions, .find) { margin-bottom: 0; }
 
 h1 { margin: 0 0 12px; padding-right: 30px; font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
-h1 .badge { margin-right: 4px; font-size: 14px; vertical-align: 1px; }
+h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
 .back + h1 { padding-right: 0; }
 .panel--small .back + h1 { padding-right: 64px; }
 .count { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
@@ -102,15 +102,19 @@ h1 .badge { margin-right: 4px; font-size: 14px; vertical-align: 1px; }
 .back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back:hover { color: var(--ink); }
 
-.badge { display: inline-block; min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font-weight: 600; font-size: 13px; line-height: 20px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.badge { display: inline-block; min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font: 700 15px/20px "Roboto Condensed", Geist, system-ui, sans-serif; letter-spacing: 0; }
 .badge--subway { min-width: 20px; padding-inline: 0; border-radius: 99px; }
 h1 .badge { line-height: 24px; }
 h1 .badge--subway { min-width: 24px; }
+/* Number and direction, black and white in both themes like the sign itself. */
+.sign { display: inline-flex; margin-right: 4px; border-radius: 4px; background: #000; color: #fff; box-shadow: 0 0 0 1px var(--line); font: 700 16px/24px "Roboto Condensed", Geist, system-ui, sans-serif; letter-spacing: 0; vertical-align: 1px; }
+.sign .badge { margin: 0; border-radius: 4px 0 0 4px; }
+.sign > :last-child { padding: 0 8px; }
 .lines { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 6px; vertical-align: 1px; }
-.lines .badge { min-width: 0; padding: 0 5px; font-size: 11px; line-height: 16px; }
+.lines .badge { min-width: 0; padding: 0 5px; font-size: 13px; line-height: 16px; }
 .lines .badge--subway { width: 16px; padding: 0; }
 h1 + .lines { display: flex; margin: -4px 0 12px; }
-h1 + .lines .badge { font-size: 13px; line-height: 20px; }
+h1 + .lines .badge { font-size: 15px; line-height: 20px; }
 h1 + .lines .badge--subway { width: 20px; }
 
 .find { display: flex; gap: 8px; }
@@ -123,7 +127,6 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin: 0 -12px; background: var(--line); }
 .chips button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: calc(var(--row) - 4px); background: var(--solid); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .chips button:hover { background: var(--raised); }
-.chips i { width: 3px; height: 12px; }
 
 .list, .strip, .stops, .alerts ul { list-style: none; margin: 0; padding: 0; }
 .list li + li .row, .neighbours, .onward { border-top: 1px solid var(--line); }
@@ -269,7 +272,8 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .card { animation: appear 0.14s ease-out; }
 .card > b { text-wrap: balance; }
 .card-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
-.card-row .badge { flex: none; min-width: 34px; padding: 0 5px; font-size: 12px; font-style: normal; line-height: 18px; }
+.card-row .badge { flex: none; min-width: 34px; padding: 0 5px; font-size: 14px; font-style: normal; line-height: 18px; }
+.tag > .badge { margin-right: 2px; font-style: normal; }
 .card-row .badge--subway { min-width: 18px; padding: 0; }
 .card-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-row b { flex: none; padding-left: 8px; }
