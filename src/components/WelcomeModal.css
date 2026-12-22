@@ -131,6 +131,12 @@
   white-space: nowrap;
 }
 
+.welcome-modal__note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--wm-text-2);
+}
+
 .welcome-modal__footer {
   display: flex;
   align-items: center;

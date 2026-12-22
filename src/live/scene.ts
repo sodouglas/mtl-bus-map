@@ -146,7 +146,6 @@ export class Scene {
   /** What was last read for each stop, so pointing at it again soon has an answer at once. */
   private readonly read = new Map<string, { at: number; coming: Arrivals[] }>();
   private timer = 0;
-  private credits = 0;
 
   constructor(container: HTMLElement, city: City, theme: Theme) {
     this.city = city;
@@ -165,12 +164,11 @@ export class Scene {
       attributionControl: false,
     });
     this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: city.credit }), "bottom-right");
-    // Credits show in full first, then fold into their "i" so the map stays clear.
-    this.credits = window.setTimeout(() => {
-      const credit = container.querySelector(".maplibregl-ctrl-attrib");
-      credit?.classList.remove("maplibregl-compact-show");
-      credit?.removeAttribute("open");
-    }, 6000);
+    // Credits stay folded into their "i" until pressed; the intro names OpenStreetMap, which its rules ask for. MapLibre opens them only while adding "maplibregl-compact" itself.
+    const credit = container.querySelector(".maplibregl-ctrl-attrib");
+    credit?.classList.add("maplibregl-compact");
+    credit?.classList.remove("maplibregl-compact-show");
+    credit?.removeAttribute("open");
     this.map.on("rotate", () => this.onTurn(this.map.getBearing()));
 
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
@@ -205,7 +203,6 @@ export class Scene {
 
   destroy(): void {
     clearInterval(this.timer);
-    clearTimeout(this.credits);
     this.map.remove();
   }
 

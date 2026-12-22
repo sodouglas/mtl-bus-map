@@ -275,8 +275,11 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .card-rest { margin-top: 5px; color: var(--dim); font-size: 12px; }
 .me { width: 18px; height: 18px; border-radius: 50%; background: #2f7bff; border: 3px solid #fff; box-shadow: 0 0 0 7px rgb(47 123 255 / 0.22); }
 .maplibregl-ctrl-bottom-right { bottom: 48px !important; }
-.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--solid) 85%, transparent) !important; color: var(--dim); }
-.maplibregl-ctrl-attrib a { color: inherit; }
+/* Two classes, to win over MapLibre's own black on white. */
+.maplibregl-ctrl-attrib.maplibregl-compact { background: var(--solid); color: var(--ink); font-family: Geist, system-ui, sans-serif; box-shadow: 0 0 0 1px var(--line); }
+.maplibregl-ctrl-attrib.maplibregl-compact:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.maplibregl-ctrl-attrib.maplibregl-compact a { color: inherit; text-decoration: underline; }
+.maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { background-color: transparent; box-shadow: none; }
 :root:not([data-theme="light"]) .maplibregl-ctrl-attrib-button { filter: invert(1); }
 
 /* Fingers need bigger targets than a mouse does. */

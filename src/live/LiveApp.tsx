@@ -287,7 +287,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         </div>
       </main>
       <Dock ref={dock} city={city} source={routeId ? (!isLive(city, routeId) ? "planned" : feeds.missing ? "none" : "live") : city.live ? "live" : feeds.missing ? "planned" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
-      {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} />}
+      {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} note="Map data © OpenStreetMap contributors" />}
     </div>
   );
 }
