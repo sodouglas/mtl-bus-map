@@ -14,17 +14,23 @@ npm run build            # TypeScript check + Vite build → dist/
 npm run lint             # ESLint (flat config)
 npm run preview          # Preview production build
 npm run process-gtfs     # Download STM GTFS zip, process → public/routes-data.json
-npm run process-live     # Download TTC and STM schedules → public/live/{ttc,stm}/ (needed by live.html)
+npm run process-live     # Download TTC and STM schedules → public/live/{ttc,stm}/ (needed by the homepage)
 npm test                 # node:test via tsx: motion maths and the live poller
 ```
 
-## Live page (`live.html`, `src/live/`)
+## Pages
 
-A separate prototype page: live 3D TTC vehicles, live STM buses, and the STM metro run from its timetable (MapLibre base map + a Three.js custom layer). In dev, `vite.config.ts` serves `/api/ttc/*` and `/api/stm/*` with the same poller the Worker uses. Behind a proxy, start Vite with `NODE_USE_ENV_PROXY=1`.
+- `/` (`index.html`, `src/live/`) — the live map, the homepage.
+- `/map` (`map.html`, `src/main.tsx`, `src/App.tsx`) — the route map, which was the homepage before. The live map's city panel links to it.
+- `/live` (`live.html`) — only a redirect to `/` that keeps the hash, so links shared before the swap still work. Don't delete it.
+
+## Live page (`/`, `src/live/`)
+
+The homepage: live 3D TTC vehicles, live STM buses, and the STM metro run from its timetable (MapLibre base map + a Three.js custom layer). In dev, `vite.config.ts` serves `/api/ttc/*` and `/api/stm/*` with the same poller the Worker uses. Behind a proxy, start Vite with `NODE_USE_ENV_PROXY=1`.
 
 - `scripts/process-live.ts` — static schedules. Surface routes must use TTC's "Surface Routes and Schedules for BusTime" file: the live feed's trip IDs match it and almost nothing in the file `process-gtfs` uses. Rapid transit comes from "Merged GTFS" and its IDs are prefixed `S`.
 - If an agency's site refuses the download, `process-live` retries, then reuses the files the Worker already serves. STM refuses Cloudflare's builders now and then. Pull request previews are configured under `[previews]` in `wrangler.toml`.
-- `build-live` also runs `process-gtfs`, because the Worker serves the main map too. If STM or TTC fails there, it reuses the published file; other agencies (RTL, STL, exo) are skipped.
+- `build-live` also runs `process-gtfs`, because the Worker serves the route map (`/map`) too. If STM or TTC fails there, it reuses the published file; other agencies (RTL, STL, exo) are skipped.
 - `shared/poller.ts` — the only code that calls TTC or STM. One instance per agency serves everyone; feeds refresh about every 30 s upstream, so never poll faster, and never call an agency from the browser. STM has a daily request limit too.
 - STM needs `STM_API_KEY`: a secret on the `routely-live` Worker, or an environment variable in dev. Never commit it. Previews keep their own secrets, so they don't have it. Without it `/api/stm/*` answers 501 and the page says live buses aren't available.
 - `workers/live/` — Cloudflare Worker + one Durable Object per agency around the poller. The page finds it through `VITE_LIVE_API` at build time.
@@ -50,7 +56,7 @@ The Worker deploys itself: Cloudflare Workers Builds runs `npm run build-live`, 
 npm run deploy-live      # Same thing from your machine. Needs `npx wrangler login` once
 ```
 
-The Worker also serves `dist/`, so the live page works at `<worker address>/live.html` with no `VITE_LIVE_API`. That variable (a GitHub Actions variable, `https://<worker address>/api/ttc`) is only for the copy on routely.ca, whose origin must be in `ALLOWED_ORIGINS`.
+The Worker also serves `dist/`, so the live page works at `<worker address>/` with no `VITE_LIVE_API`. That variable (a GitHub Actions variable, `https://<worker address>/api/ttc`) is only for the copy on routely.ca, whose origin must be in `ALLOWED_ORIGINS`.
 
 ## Features
 

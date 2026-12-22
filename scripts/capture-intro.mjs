@@ -361,12 +361,12 @@ async function mapShots(page, variant) {
 
 const PAGES = {
   map: {
-    path: "",
+    path: "map.html",
     storage: { "routely-welcome-dismissed-v2": "1" },
     shots: mapShots,
   },
   live: {
-    path: "live.html",
+    path: "",
     storage: { "routely-live-intro-dismissed-v1": "1" },
     // WebGL without a graphics card.
     launch: { args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] },

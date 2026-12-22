@@ -236,6 +236,7 @@ export function CityPanel(p: Shared & {
           </button>
         ))}
       </div>}
+      <a className="quiet" href={`${import.meta.env.BASE_URL}map`}>Find a route between two places</a>
     </>
   );
 }
