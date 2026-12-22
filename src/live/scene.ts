@@ -1,11 +1,11 @@
 /** Owns the map: camera, lines, stops, labels, and feeding the 3D layer every frame. */
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import type { Mode, NetworkRoute, VehicleRow } from "../../shared/liveTypes";
+import type { Mode, NetworkRoute, ShapePoint, VehicleRow } from "../../shared/liveTypes";
 import { mapStyle } from "./mapStyle";
 import type { Arrivals } from "./arrivals";
 import type { Theme } from "./theme";
-import { badgeStrip, ink, numbersReady, pill } from "./badges";
+import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { headed, repeats, signOf, type Place } from "./stations";
 import type { City } from "./cities";
@@ -58,6 +58,8 @@ interface Seen {
   body: [number, number][];
   /** Metres from that line to the vehicle's side. */
   half: number;
+  /** Its number, when it shows one: how high above the ground it floats, and its size in pixels. */
+  badge: { height: number; size: number } | null;
   live?: Live;
 }
 
@@ -82,20 +84,27 @@ const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {
 /** Which way the card lies from its stop: right is 1, down is 1. */
 type Side = [x: number, y: number];
 const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 1], [-1, 1]];
+/** Pointing at a vehicle: seconds before its route lights up, so that crossing the map doesn't flicker, and how long that takes. */
+const DWELL = 0.12;
+const LIGHTING = 0.2;
+/** How far everything else fades while a route is lit. */
+const FADED = 0.75;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
 const REREAD = 30;
 const PATIENCE = 0.6;
 
 /** Our own layers' colours. Rapid transit runs on a dark track bed in both, so its trains carry the colour. */
-const LAYERS: Record<Theme, { bed: string; name: string; halo: string; pin: string; onPin: string }> = {
-  dark: { bed: "#101010", name: "#ffffff", halo: "#1c1c1c", pin: "#ffffff", onPin: "#171717" },
-  light: { bed: "#404040", name: "#171717", halo: "#ffffff", pin: "#171717", onPin: "#ffffff" },
+const LAYERS: Record<Theme, { bed: string; fade: string; name: string; halo: string; pin: string; onPin: string }> = {
+  dark: { bed: "#101010", fade: "#3c3c3c", name: "#ffffff", halo: "#1c1c1c", pin: "#ffffff", onPin: "#171717" },
+  light: { bed: "#404040", fade: "#c4c4c4", name: "#171717", halo: "#ffffff", pin: "#171717", onPin: "#ffffff" },
 };
 
 interface Drawn {
   cars: Car[];
   glows: Glow[];
   bullets: Bullet[];
+  /** The number of the vehicle under the pointer. */
+  raised: Bullet[];
 }
 
 type MapLook = Omit<Look, "scroll" | "camera" | "followZoom">;
@@ -107,6 +116,8 @@ export class Scene {
   onTurn: (bearing: number) => void = () => undefined;
   /** Looks up what is coming to a stop. */
   arrivals: (p: Place) => Promise<Arrivals[]> = () => Promise.resolve([]);
+  /** Looks up the paths that a route's running trips take. */
+  paths: (route: string, trips: string[]) => Promise<ShapePoint[][]> = () => Promise.resolve([]);
   /** Finds the panels lying over the map, so what matters is framed in the part left clear. */
   covers: () => { panel: DOMRect; bar: DOMRect; top: DOMRect } | null = () => null;
 
@@ -147,6 +158,13 @@ export class Scene {
   /** What was last read for each stop, so pointing at it again soon has an answer at once. */
   private readonly read = new Map<string, { at: number; coming: Arrivals[] }>();
   private timer = 0;
+  /** The vehicle under the pointer, and since when. */
+  private aim: { trip: string; route: string; since: number } | null = null;
+  /** The route lit up because the pointer is on one of its vehicles, and how far that has got (0 to 1). */
+  private lit: string | null = null;
+  private light = 0;
+  /** The route the map's own layers show as lit. */
+  private litShown: string | null = null;
 
   constructor(container: HTMLElement, city: City, theme: Theme) {
     this.city = city;
@@ -210,7 +228,7 @@ export class Scene {
 
   private setup(): void {
     const empty = lines([]);
-    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
+    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const look = LAYERS[this.theme];
@@ -221,28 +239,35 @@ export class Scene {
       this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 0.9] } }, "buildings");
     }
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
+    // Pointing at a vehicle: a veil over every street and line, then its own route on top. Opacity fades by itself.
+    this.map.addLayer({ id: "veil", type: "background", paint: { "background-color": "#000000", "background-opacity": 0, "background-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
+    for (const [id, color, width] of [["lit-edge", look.pin, wide(5, 13)], ["lit", ["get", "color"], wide(3, 9)]] as const)
+      this.map.addLayer({ id, type: "line", source: "lit", layout: round, paint: { "line-color": color as never, "line-width": width, "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
+    // Stations the lit route doesn't serve.
+    const off = ["case", ["boolean", ["feature-state", "off"], false], 0.2, 1] as never;
     dot("live-stops", "stops", 14.5);
     dot("focus-stops", "focus-stops", 11.5);
-    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
+    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5), "circle-opacity": off, "circle-stroke-opacity": off } }, "vehicles-3d");
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
-    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, 1] as never;
+    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, ["boolean", ["feature-state", "off"], false], 0.2, 1] as never;
     const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": look.name, "text-halo-color": look.halo, "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Geist Regular"], "text-size": 11.5 }, paint: lettering });
     stopName("live-stop-names", "stops", 16);
     stopName("focus-stop-names", "focus-stops", 13);
-    const plate = ["format", ["get", "name"], {}, "\n", {}, ["image", ["get", "badges"]], {}];
+    // Only where lines meet. Elsewhere the station sits on its line's colour, and its number would look like one more train.
+    const plate = (...rest: unknown[]) => ["case", [">", ["get", "lines"], 1], ["format", ["get", "name"], {}, "\n", {}, ["image", ["get", "badges"]], {}, ...rest], ["format", ["get", "name"], {}, ...rest]];
     this.map.addLayer({
       id: "station-names", type: "symbol", source: "station-names", minzoom: 10,
       layout: {
         ...beside,
         // Zoomed in, a station also lists what stops outside it, until those stops have room for their own names.
-        "text-field": ["step", ["zoom"], plate, 15, ["case", ["==", ["get", "outside"], ""], plate, [...plate, "\n", {}, ["get", "outside"], { "font-scale": 0.8, "text-font": ["literal", ["Geist Regular"]] }]], APART, plate] as never,
+        "text-field": ["step", ["zoom"], plate(), 15, ["case", ["==", ["get", "outside"], ""], plate(), plate("\n", {}, ["get", "outside"], { "font-scale": 0.8, "text-font": ["literal", ["Geist Regular"]] })], APART, plate()] as never,
         "text-font": ["Geist SemiBold"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 11, 11, 15, 14],
         "text-line-height": 1.35,
@@ -283,6 +308,7 @@ export class Scene {
       }
       this.map.setLayoutProperty("pin", "icon-image", `pill-${theme}`);
       this.map.setPaintProperty("pin", "text-color", look.onPin);
+      this.map.setPaintProperty("lit-edge", "line-color", look.pin);
     });
   }
 
@@ -631,19 +657,28 @@ export class Scene {
     return [LEAST[mode][0] * k * Math.min(1.35, 1 + 0.35 * (k - 1)), LEAST[mode][1] * k];
   }
 
-  /** Gives a car its real looks once it is wide enough on screen to show them. */
-  private dress(car: Car, route: string, mode: Mode, i: number, cars: number, plain = false): Car {
+  /** Gives a car its real looks once it is wide enough on screen to show them. `width` is without the growth from being pointed at, which must not change its paint. */
+  private dress(car: Car, route: string, mode: Mode, i: number, cars: number, plain = false, faded = 0, width = car.width): Car {
     const vehicle = this.city.models[mode === "subway" ? route : mode];
-    const real = (car.width / metresPerPixel(this.map) / LEAST[mode][1] - REAL[0]) / (REAL[1] - REAL[0]);
+    const real = (width / metresPerPixel(this.map) / LEAST[mode][1] - REAL[0]) / (REAL[1] - REAL[0]);
     if (!vehicle || plain || real <= 0) return car;
     const { piece, back } = pieceAt(vehicle, i, cars);
-    return { ...car, bearing: car.bearing + (back ? 180 : 0), model: { piece, real: Math.min(1, real) } };
+    return { ...car, bearing: car.bearing + (back ? 180 : 0), model: { piece, real: Math.min(1, real) * (1 - faded) } };
   }
+
+  /** How far a vehicle has faded because another route is lit, and how much bigger it is because the pointer is on it. */
+  private stands(route: string, trip: string): { faded: number; lift: number } {
+    return { faded: this.lit && route !== this.lit ? this.light : 0, lift: this.aim?.trip === trip ? 1.6 : 1 };
+  }
+
+  private fadedColor = (color: string, faded: number) => (faded ? mix(color, LAYERS[this.theme].fade, faded * FADED) : color);
 
   private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Drawn, plain = false): void {
     const [cars, len, width, height] = this.size(mode, route);
     const mpp = metresPerPixel(this.map) * this.shrink();
-    const [least, slim] = this.least(mode, boost);
+    const { faded, lift } = this.stands(route, v.trip);
+    const [least, slim] = this.least(mode, boost * lift);
+    const paint = this.fadedColor(color, faded);
     const long = Math.max(1, (least * mpp) / (cars * len)) * len;
     const wide = Math.max(width, slim * mpp);
     const tall = height * Math.min(wide / width, 6);
@@ -651,33 +686,41 @@ export class Scene {
     const body: [number, number][] = [[head.lon, head.lat]];
     for (let i = 0; i < cars; i++) {
       const p = along(v.shape, Math.max(0, d - (i + 0.5) * long));
-      out.cars.push(this.dress({ ...p, length: long, width: wide, height: tall, color }, route, mode, i, cars, plain));
+      out.cars.push(this.dress({ ...p, length: long, width: wide, height: tall, color: paint }, route, mode, i, cars, plain, faded, Math.max(width, this.least(mode, boost)[1] * mpp)));
       const q = along(v.shape, Math.max(0, d - (i + 1) * long));
       body.push([q.lon, q.lat]);
     }
-    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2 });
+    const badge = this.bullet(route, v.trip, head, tall, mode, color, out);
+    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2, badge });
 
     const tail = along(v.shape, Math.max(0, d - cars * long));
     if (v.started) {
-      out.glows.push({ ...head, length: wide * 4, width: wide * 0.8, color: "#fff6dc" });
-      out.glows.push({ ...tail, bearing: tail.bearing + 180, length: wide * 5, width: wide * 0.6, color });
+      out.glows.push({ ...head, length: wide * 4 * (1 - faded), width: wide * 0.8, color: "#fff6dc" });
+      out.glows.push({ ...tail, bearing: tail.bearing + 180, length: wide * 5 * (1 - faded), width: wide * 0.6, color });
     }
-    this.bullet(route, head, tall, mode, color, out);
   }
 
   /** The line's number at the front. Surface routes only once there is room to read them. */
-  private bullet(route: string, at: { lon: number; lat: number }, height: number, mode: Mode, color: string, out: Drawn): void {
-    if (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus) return;
+  private bullet(route: string, trip: string, at: { lon: number; lat: number; bearing: number }, height: number, mode: Mode, color: string, out: Drawn): Seen["badge"] {
+    const { faded, lift } = this.stands(route, trip);
     const r = this.routes.get(route);
+    if (!r || (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus && lift === 1)) return null;
     const round = mode === "subway";
-    if (r) out.bullets.push({ lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size: round ? 20 : 28 });
+    const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
+    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
+    // The one pointed at goes over the rest.
+    (lift > 1 ? out.raised : out.bullets).push(bullet);
+    return { height, size };
   }
 
   private frame(): void {
     const now = unix();
     const dt = Math.min(1, now - this.lastFrame3d);
     this.lastFrame3d = now;
-    const out: Drawn = { cars: [], glows: [], bullets: [] };
+    const out: Drawn = { cars: [], glows: [], bullets: [], raised: [] };
+    const step = calm() ? 1 : dt / LIGHTING;
+    this.light = Math.max(0, Math.min(1, this.light + (this.aim && this.aim.route === this.lit ? step : -step)));
+    if (!this.light && this.aim?.route !== this.lit) this.lit = null;
     this.seen = [];
     const f = this.focus;
 
@@ -695,20 +738,22 @@ export class Scene {
         if (this.hiddenModes.has(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
-        const [long, slim] = this.least(m.mode);
+        const { faded, lift } = this.stands(m.route, m.trip);
+        const [long, slim] = this.least(m.mode, lift);
         const length = Math.max(n * len, long * mpp);
         const width = Math.max(wide, slim * mpp);
         const tall = height * Math.min(width / wide, 6);
         const turn = (m.bearing * Math.PI) / 180;
         const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];
+        const color = this.fadedColor(m.color, faded);
         // Its route's shape isn't loaded here, so a streetcar's sections stay in a straight line.
         for (let i = 0; i < n; i++) {
           const k = 1 - (2 * i + 1) / n;
-          out.cars.push(this.dress({ lon: lon + dx * k, lat: lat + dy * k, bearing: m.bearing, length: length / n, width, height: tall, color: m.color }, m.route, m.mode, i, n));
+          out.cars.push(this.dress({ lon: lon + dx * k, lat: lat + dy * k, bearing: m.bearing, length: length / n, width, height: tall, color }, m.route, m.mode, i, n, false, faded, Math.max(wide, this.least(m.mode)[1] * mpp)));
         }
-        this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2 });
         // The body says bus or streetcar. The number is coloured as on its stop's sign: regular, express or night.
-        this.bullet(m.route, { lon, lat }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
+        const badge = this.bullet(m.route, m.trip, { lon, lat, bearing: m.bearing }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
+        this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2, badge });
       }
       if (!this.hiddenModes.has("subway")) {
         for (const { route, live, color } of this.trains) {
@@ -717,14 +762,53 @@ export class Scene {
         }
       }
     }
-    Object.assign(this.layer, out);
+    this.layer.cars = out.cars;
+    this.layer.glows = out.glows;
+    this.layer.bullets = [...out.bullets, ...out.raised];
     this.showHover(now);
 
     if (f && !f.trip && now - this.lastFrame > 2) {
       this.lastFrame = now;
       this.drawGaps();
     }
-    if (this.camera !== "free") this.map.triggerRepaint();
+    if (this.camera !== "free" || (this.light > 0 && this.light < 1)) this.map.triggerRepaint();
+  }
+
+  /**
+   * Pointing at a vehicle lights its whole route and fades everything else. With a route or a
+   * vehicle already open, the map shows only that route, so there the vehicle just stands out.
+   */
+  private pointAt(hit: Seen | null, now: number): void {
+    if (hit?.trip !== this.aim?.trip) this.aim = hit && { trip: hit.trip, route: hit.route, since: now };
+    const route = this.focus ? null : (this.aim?.route ?? null);
+    const r = route === null ? undefined : this.routes.get(route);
+    // Another vehicle on the same route needs no second wait.
+    if (r && route !== this.lit && now - this.aim!.since >= DWELL) {
+      this.lit = route;
+      const draw = (shapes: ShapePoint[][]) => this.source("lit").setData(lines([...r.lines, ...shapes.map((l) => l.map((p) => [p[0], p[1]]))].map((l) => line(l, { color: r.color }))));
+      const trains = this.trains.filter((t) => t.route === route);
+      draw([...new Set(trains.map((t) => t.live.shape))]);
+      // The network has one line each way, so the branches that vehicles are on now are added.
+      const running = [...this.movers.values()].filter((m) => m.route === route).map((m) => m.trip);
+      if (!trains.length) this.paths(r.id, running).then((shapes) => void (!this.gone && this.lit === route && draw(shapes)), () => undefined);
+      // Read from the map, because the ground's colour follows the theme.
+      this.map.setPaintProperty("veil", "background-color", this.map.getPaintProperty("ground", "background-color") as string);
+    }
+    this.showLit(route !== null && route === this.lit);
+  }
+
+  private showLit(on: boolean): void {
+    const shown = on ? this.lit : null;
+    if (shown === this.litShown) return;
+    this.litShown = shown;
+    this.map.setPaintProperty("veil", "background-opacity", on ? 0.6 : 0);
+    for (const id of ["lit-edge", "lit"]) this.map.setPaintProperty(id, "line-opacity", on ? 1 : 0);
+    for (const p of new Set(this.places.values())) {
+      if (!p.station) continue;
+      const off = shown !== null && !p.routes.includes(shown) && !p.outside.includes(shown);
+      for (const source of ["stations", "station-names"]) this.map.setFeatureState({ source, id: p.id }, { off });
+    }
+    this.map.triggerRepaint();
   }
 
   private follow(f: Focus, v: Live, now: number, dt: number): void {
@@ -792,8 +876,8 @@ export class Scene {
     this.map.jumpTo({ center: [c.lon, c.lat], zoom: c.zoom, pitch: FOLLOW.pitch, bearing: c.bearing, padding: c.padding });
   }
 
-  /** Two lines on the map: where it goes, then the next stop and how far off it is. */
-  private label(marker: maplibregl.Marker, v: Live, d: number, now: number): void {
+  /** Two lines on the map: where it goes, after its line's badge if `route` is given, then the next stop and how far off it is. */
+  private label(marker: maplibregl.Marker, v: Live, d: number, now: number, route?: NetworkRoute): void {
     const { next, left } = between(v, d);
     const stop = v.pattern.stops[next];
     const time = timeAt(v, stop, now);
@@ -801,22 +885,25 @@ export class Scene {
     const eta = time === null || time - now < 45 ? null : `${Math.max(1, Math.floor((time - now) / 60))} min`;
     const text = [`to ${headed(v)}`, [left < 40 ? `At ${place}` : `Next ${place}`, left >= 40 && formatDistance(left), left >= 40 && eta, v.scheduled && "scheduled"].filter(Boolean).join(" · ")];
     const el = marker.getElement();
-    if (el.dataset.text === text.join("\n")) return;
-    el.dataset.text = text.join("\n");
+    const key = [route?.id, ...text].join("\n");
+    if (el.dataset.text === key) return;
+    el.dataset.text = key;
     el.replaceChildren(...text.map((t, i) => Object.assign(document.createElement(i ? "span" : "b"), { textContent: t })));
+    if (route) el.firstElementChild!.prepend(this.badge(route), " ");
   }
 
   private showHover(now: number): void {
     const found = this.hoverAt && !this.map.isMoving() ? this.nearest(this.hoverAt, 8) : null;
     const hit = found && found.trip !== this.focus?.trip?.trip ? found : null;
     const overStop = this.hoverAt && !hit && !this.map.isMoving() ? this.stopAt(this.hoverAt) : null;
+    this.pointAt(hit, now);
     this.showCard(overStop, now);
     if (this.hoverAt && !this.map.isMoving()) this.map.getCanvas().style.cursor = hit || overStop ? "pointer" : "";
     if (!hit) {
       this.hover.remove();
       return;
     }
-    if (hit.live) this.label(this.hover, hit.live, this.shown.get(hit.trip) ?? 0, now);
+    if (hit.live) this.label(this.hover, hit.live, this.shown.get(hit.trip) ?? 0, now, this.routes.get(hit.route));
     else {
       const el = this.hover.getElement();
       const r = this.routes.get(hit.route);
@@ -953,6 +1040,12 @@ export class Scene {
       for (let i = 1; i < at.length; i++) px = Math.min(px, toSegment(point, at[i - 1], at[i]));
       // Zero anywhere on the vehicle itself, so a stop beside it can't win.
       px = Math.max(0, px - s.half / mpp);
+      // Its number counts as part of it. It floats, so on a tilted map it sits above the vehicle's front.
+      if (s.badge) {
+        const at = this.map.project([s.lon, s.lat]);
+        const up = (s.badge.height / mpp) * Math.sin((this.map.getPitch() * Math.PI) / 180);
+        px = Math.min(px, Math.max(0, Math.hypot(point.x - at.x, point.y - at.y + up) - s.badge.size / 2));
+      }
       if (px < (best?.px ?? within)) best = { ...s, px };
     }
     return best;

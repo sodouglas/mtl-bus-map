@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { NetworkFile, RouteFile, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
+import type { NetworkFile, RouteFile, ShapePoint, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt, type Arrivals } from "./arrivals";
 import { isLive, type City } from "./cities";
 import { buildLive, type Live } from "./motion";
@@ -121,6 +121,12 @@ export function useFeeds(city: City, paths: string): Feeds {
   }, [city, paths]);
 
   return feeds;
+}
+
+/** The paths some trips take, each once, for vehicles whose route isn't open. Leaves out trips the schedule doesn't know. */
+export async function tripPaths(city: City, route: string, running: string[]): Promise<ShapePoint[][]> {
+  const { trips, patterns, shapes } = await loadRoute(city, route);
+  return [...new Set(running.flatMap((trip) => patterns[trips[trip]?.[0]]?.shape ?? []))].map((shape) => shapes[shape]);
 }
 
 /** One reading of what is coming to a stop, for its label on the map. Busy terminals only get their first few routes. */
