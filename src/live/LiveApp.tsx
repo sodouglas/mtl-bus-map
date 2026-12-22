@@ -9,6 +9,7 @@ import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } fro
 import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces, type Place } from "./stations";
+import { useTheme, type Theme } from "./theme";
 import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
 
@@ -23,11 +24,12 @@ export function LiveApp() {
     addEventListener("hashchange", read);
     return () => removeEventListener("hashchange", read);
   }, []);
+  const [theme, toggleTheme] = useTheme();
   // A new city is a new map, so nothing from the old one can linger.
-  return <CityApp key={city.id} city={city} />;
+  return <CityApp key={city.id} city={city} theme={theme} toggleTheme={toggleTheme} />;
 }
 
-function CityApp({ city }: { city: City }) {
+function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggleTheme: () => void }) {
   const [{ view, from }, setAt] = useState(() => ({ view: parseView(location.hash), from: cameFrom() }));
 
   const network = useLoaded(loadNetwork, city);
@@ -70,8 +72,10 @@ function CityApp({ city }: { city: City }) {
   const dock = useRef<HTMLElement>(null);
   const needle = useRef<SVGSVGElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
+  // Only the map's first colours: changing theme later must not build a new map.
+  const [firstTheme] = useState(theme);
   useEffect(() => {
-    const s = new Scene(box.current!, city);
+    const s = new Scene(box.current!, city, firstTheme);
     s.onCamera = setCamera;
     s.onTurn = (deg) => needle.current?.style.setProperty("rotate", `${-deg}deg`);
     s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
@@ -80,7 +84,8 @@ function CityApp({ city }: { city: City }) {
     // Handing React an object that wraps a WebGL map: it can only exist after mount.
     setScene(s);
     return () => s.destroy();
-  }, [city]);
+  }, [city, firstTheme]);
+  useEffect(() => scene?.setTheme(theme), [scene, theme]);
 
   // Leaving a view, or the page, notes how it looked so that Back can return to it.
   useEffect(() => {
@@ -252,6 +257,11 @@ function CityApp({ city }: { city: City }) {
             <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? seeAll() : go({ kind: "city" }, c))}>{c.name}</button>
           ))}
         </div>
+        <button type="button" className="theme" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            {theme === "dark" ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></> : <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" />}
+          </svg>
+        </button>
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
         {view.kind !== "city" && (

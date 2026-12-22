@@ -6,7 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Routely Live | Toronto and Montréal transit in 3D</title>
     <meta name="description" content="Watch your TTC bus, streetcar or train approach your stop on a live 3D map, and see the Montréal metro run to schedule." />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#1c1c1c" />
+    <!-- Before the first paint, so the page never flashes the other theme. See src/live/theme.ts. -->
+    <script>
+      (() => {
+        let t = null;
+        try { t = localStorage.getItem("routely-theme"); } catch { /* private mode */ }
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      })();
+    </script>
 
     <!-- Open Graph -->
     <meta property="og:title" content="Routely Live | Toronto and Montréal transit in 3D" />

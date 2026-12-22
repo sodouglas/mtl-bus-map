@@ -373,7 +373,7 @@ const PAGES = {
     storage: { "routely-live-intro-dismissed-v1": "1" },
     // WebGL without a graphics card.
     launch: { args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] },
-    context: { geolocation: METRO_TORONTO, permissions: ["geolocation"] },
+    context: { colorScheme: "dark", geolocation: METRO_TORONTO, permissions: ["geolocation"] },
     shots: liveShots,
   },
 };

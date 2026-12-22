@@ -1,4 +1,5 @@
 import type { StyleSpecification } from "maplibre-gl";
+import type { Theme } from "./theme";
 import regular from "@fontsource/geist/files/geist-latin-400-normal.woff2?url";
 import regularExt from "@fontsource/geist/files/geist-latin-ext-400-normal.woff2?url";
 import bold from "@fontsource/geist/files/geist-latin-700-normal.woff2?url";
@@ -10,9 +11,14 @@ const faces = (latin: string, ext: string) => [
   { url: new URL(latin, location.href).href, "unicode-range": ["U+0000-00FF", "U+0152-0153", "U+2000-206F", "U+2122"] },
 ];
 
-/** Our own near-black style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
-export function mapStyle(): StyleSpecification {
-  const c = { ground: "#0a0a0a", water: "#000000", park: "#0e100f", road: "#1c1c1c", major: "#262626", rail: "#242424", building: "#1f1f1f", text: "#8f8f8f", halo: "#0a0a0a" };
+const COLORS: Record<Theme, Record<"ground" | "water" | "park" | "road" | "major" | "rail" | "building" | "text" | "halo", string>> = {
+  dark: { ground: "#222222", water: "#171717", park: "#232a24", road: "#363636", major: "#444444", rail: "#3e3e3e", building: "#3a3a3a", text: "#a8a8a8", halo: "#222222" },
+  light: { ground: "#e6e6e6", water: "#ccd4da", park: "#d6ded4", road: "#f7f7f7", major: "#ffffff", rail: "#cccccc", building: "#d2d2d2", text: "#5e5e5e", halo: "#ededed" },
+};
+
+/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
+export function mapStyle(theme: Theme): StyleSpecification {
+  const c = COLORS[theme];
   const width = (z12: number, z18: number) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, z12 / 3, 12, z12, 18, z18] as never;
   const src = { source: "omt" } as const;
   const font = ["Geist Regular"];

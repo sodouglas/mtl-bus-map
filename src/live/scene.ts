@@ -4,6 +4,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Mode, NetworkRoute, VehicleRow } from "../../shared/liveTypes";
 import { mapStyle } from "./mapStyle";
 import type { Arrivals } from "./arrivals";
+import type { Theme } from "./theme";
 import { badgeStrip, ink, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { headed, repeats, type Place } from "./stations";
@@ -85,6 +86,12 @@ const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 
 const REREAD = 30;
 const PATIENCE = 0.6;
 
+/** Our own layers' colours. Rapid transit runs on a dark track bed in both, so its trains carry the colour. */
+const LAYERS: Record<Theme, { bed: string; name: string; halo: string; pin: string; onPin: string }> = {
+  dark: { bed: "#101010", name: "#ffffff", halo: "#1c1c1c", pin: "#ffffff", onPin: "#171717" },
+  light: { bed: "#404040", name: "#171717", halo: "#ffffff", pin: "#171717", onPin: "#ffffff" },
+};
+
 interface Drawn {
   cars: Car[];
   glows: Glow[];
@@ -106,6 +113,7 @@ export class Scene {
   private readonly map: maplibregl.Map;
   private readonly layer: VehicleLayer;
   private readonly city: City;
+  private theme: Theme;
   private ready = false;
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
@@ -140,14 +148,15 @@ export class Scene {
   private timer = 0;
   private credits = 0;
 
-  constructor(container: HTMLElement, city: City) {
+  constructor(container: HTMLElement, city: City, theme: Theme) {
     this.city = city;
+    this.theme = theme;
     this.layer = new VehicleLayer(city.centre);
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
-      style: mapStyle(),
+      style: mapStyle(theme),
       center: city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       ...CITY_ANGLE,
@@ -205,12 +214,11 @@ export class Scene {
     for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
-    // Rapid transit runs on a dark track bed, so its trains are what carries the colour.
-    const bed = "#141414";
+    const look = LAYERS[this.theme];
     this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.3, 0.65] } }, "buildings");
     for (const from of ["network", "focus"]) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
-      this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": bed, "line-width": wide(6, 20) } }, "buildings");
+      this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": look.bed, "line-width": wide(6, 20) } }, "buildings");
       this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 0.9] } }, "buildings");
     }
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
@@ -223,7 +231,7 @@ export class Scene {
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
     const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, 1] as never;
-    const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": "#ffffff", "text-halo-color": "#0a0a0a", "text-halo-width": 1.3 };
+    const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": look.name, "text-halo-color": look.halo, "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Geist Regular"], "text-size": 11.5 }, paint: lettering });
@@ -245,19 +253,38 @@ export class Scene {
       paint: lettering,
     });
     // Drawn last, so it is placed first and every other label makes room for it.
-    this.map.addImage("pill", ...pill());
+    for (const t of ["dark", "light"] as const) this.map.addImage(`pill-${t}`, ...pill(LAYERS[t].pin));
     this.map.addLayer({ id: "pin-dot", type: "circle", source: "pin", paint: { "circle-radius": wide(4, 8), "circle-color": "#262626", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } }, "vehicles-3d");
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
         "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
-        "icon-image": "pill", "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
+        "icon-image": `pill-${this.theme}`, "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
-      paint: { "text-color": "#0a0a0a" },
+      paint: { "text-color": look.onPin },
     });
     this.ready = true;
     this.queue.forEach((f) => f());
     this.queue = [];
+  }
+
+  /** Recolours the map where it stands, so the view and everything on it stay put. */
+  setTheme(theme: Theme): void {
+    this.whenReady(() => {
+      if (theme === this.theme) return;
+      this.theme = theme;
+      for (const { id, paint } of mapStyle(theme).layers) {
+        for (const [name, value] of Object.entries(paint ?? {})) if (name.endsWith("-color")) this.map.setPaintProperty(id, name as never, value as never);
+      }
+      const look = LAYERS[theme];
+      for (const id of ["network-bed", "focus-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
+      for (const id of ["live-stop-names", "focus-stop-names", "station-names"]) {
+        this.map.setPaintProperty(id, "text-color", look.name);
+        this.map.setPaintProperty(id, "text-halo-color", look.halo);
+      }
+      this.map.setLayoutProperty("pin", "icon-image", `pill-${theme}`);
+      this.map.setPaintProperty("pin", "text-color", look.onPin);
+    });
   }
 
   private whenReady(f: () => void): void {

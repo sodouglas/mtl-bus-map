@@ -9,16 +9,16 @@ export function ink(hex: string): string {
 }
 
 /**
- * The white label of the chosen stop. Its middle stretches to fit the text, but can't shrink: it must
+ * The label of the chosen stop, without its text. Its middle stretches to fit the text, but can't shrink: it must
  * stay shorter than one line plus padding, or the text sits too low. The padding is uneven because
  * the map leaves more room above Geist's capitals than below them.
  */
-export function pill(): [ImageData, Partial<StyleImageMetadata>] {
+export function pill(color: string): [ImageData, Partial<StyleImageMetadata>] {
   const [w, h] = [72, 48];
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [w, h];
   const c = canvas.getContext("2d")!;
-  c.fillStyle = "#fff";
+  c.fillStyle = color;
   c.beginPath();
   c.roundRect(0, 0, w, h, h / 2);
   c.fill();
