@@ -1,9 +1,11 @@
 /** Owns the map: camera, lines, stops, labels, and feeding the 3D layer every frame. */
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import type { Mode, NetworkRoute, StopRow, VehicleRow } from "../../shared/liveTypes";
+import type { Mode, NetworkRoute, VehicleRow } from "../../shared/liveTypes";
 import { mapStyle } from "./mapStyle";
-import { along, distanceAt, metres, type Gap, type Live, type Status, statusOf } from "./motion";
+import { badgeStrip } from "./badges";
+import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
+import { headed, type Place } from "./stations";
 import type { City } from "./cities";
 import { SIZE, VehicleLayer, metresPerPixel, type Car } from "./vehicles3d";
 
@@ -20,11 +22,17 @@ export interface Focus {
   trip: Live | null;
   /** Metres along the trip's shape to the rider's stop. */
   stopAt: number | null;
-  stop: StopRow | null;
+  stop: Place | null;
 }
 
 export type Pick = { trip: string; route: string } | { stop: string };
 export type Camera = "watch" | "ride" | "free";
+
+/**
+ * Whether early, late and bunched mean anything. TTC's subway trip IDs point at timetable
+ * trips hours away from the real ones, so only buses and streetcars can be compared.
+ */
+export const hasSchedule = (route: NetworkRoute, city: City) => city.live && route.mode !== "subway";
 
 interface Mover {
   route: string;
@@ -37,10 +45,21 @@ interface Mover {
   bearing: number;
 }
 
+interface Seen {
+  route: string;
+  trip: string;
+  lon: number;
+  lat: number;
+  live?: Live;
+}
+
 const GLIDE = 30;
+/** Following: close enough to see a whole train, from behind and to one side. */
+const FOLLOW = { zoom: 16.7, pitch: 60, side: -32, fly: 2400 };
 const unix = () => Date.now() / 1000;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lines = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
+const point = (coordinates: [number, number], properties: GeoJSON.GeoJsonProperties): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "Point", coordinates } });
 const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
 
 export class Scene {
@@ -58,13 +77,22 @@ export class Scene {
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
-  private seen: { route: string; trip: string; lon: number; lat: number }[] = [];
+  private seen: Seen[] = [];
+  private routes = new Map<string, NetworkRoute>();
+  private places = new Map<string, Place>();
+  private pinned: Place | null = null;
+  private focusStations: string[] | null = null;
+  private hoverAt: maplibregl.Point | null = null;
   private lastFrame = 0;
   private lastFrame3d = 0;
   private reframeAt = 0;
-  private heading: number | null = null;
+  /** The moving camera's own position, eased towards the vehicle. Null until it has flown there. */
+  private chase: { lon: number; lat: number; bearing: number; zoom: number } | null = null;
+  private landsAt: number | null = null;
+  private followZoom = FOLLOW.zoom;
   private readonly tag: maplibregl.Marker;
   private readonly pin: maplibregl.Marker;
+  private readonly hover: maplibregl.Marker;
   private readonly me: maplibregl.Marker;
   private timer = 0;
 
@@ -89,19 +117,26 @@ export class Scene {
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
     this.tag = new maplibregl.Marker({ element: el("tag"), anchor: "bottom", offset: [0, -40] });
     this.pin = new maplibregl.Marker({ element: el("pin"), anchor: "bottom" });
+    this.hover = new maplibregl.Marker({ element: el("tag tag--hover"), anchor: "bottom", offset: [0, -16] });
     this.me = new maplibregl.Marker({ element: el("me") });
 
     this.layer.onFrame = () => this.frame();
     this.map.on("style.load", () => this.setup());
     this.map.on("click", (e) => this.click(e.point));
-    for (const ev of ["dragstart", "wheel", "rotatestart", "pitchstart"] as const) {
+    this.map.on("wheel", (e) => {
+      // Zooming in on the train you follow shouldn't lose it.
+      if (this.camera !== "ride") return;
+      e.preventDefault();
+      this.followZoom = Math.max(13.5, Math.min(18.5, this.followZoom - e.originalEvent.deltaY / 400));
+    });
+    for (const ev of ["dragstart", "zoomstart", "rotatestart", "pitchstart"] as const) {
       this.map.on(ev, (e) => {
         if ((e as { originalEvent?: unknown }).originalEvent && this.camera !== "free") this.setCamera("free");
       });
     }
-    for (const id of ["live-stops", "focus-stops"]) {
-      this.map.on("mouseenter", id, () => (this.map.getCanvas().style.cursor = "pointer"));
-      this.map.on("mouseleave", id, () => (this.map.getCanvas().style.cursor = ""));
+    if (matchMedia("(hover: hover)").matches) {
+      this.map.on("mousemove", (e) => (this.hoverAt = e.point));
+      this.map.on("mouseout", () => (this.hoverAt = null));
     }
     // City movement is slow, so it needs far fewer frames than following a vehicle.
     this.timer = window.setInterval(() => {
@@ -117,7 +152,7 @@ export class Scene {
   private setup(): void {
     const empty = lines([]);
     const firstLabel = "street-names";
-    for (const id of ["network", "focus", "gaps", "stops", "focus-stops"]) this.map.addSource(id, { type: "geojson", data: empty });
+    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names"]) this.map.addSource(id, { type: "geojson", data: empty });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     this.map.addLayer({ id: "network", type: "line", source: "network", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "subway", 3, "streetcar", 1.6, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.22, this.city.live ? 0.55 : 0.4] } }, "buildings");
     this.map.addLayer({ id: "focus", type: "line", source: "focus", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": wide(3, 9), "line-opacity": 0.4 } }, "buildings");
@@ -127,6 +162,29 @@ export class Scene {
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": 1.5 } }, "vehicles-3d");
     dot("live-stops", "stops", 14.5);
     dot("focus-stops", "focus-stops", 11.5);
+    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
+
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const ink = { "text-color": dark ? "#f2f4f7" : "#1c2026", "text-halo-color": dark ? "#1b1e23" : "#ffffff", "text-halo-width": 1.6 };
+    const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
+    const stopName = (id: string, source: string, minzoom: number) =>
+      this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 11.5 }, paint: ink });
+    stopName("live-stop-names", "stops", 16);
+    stopName("focus-stop-names", "focus-stops", 13);
+    const name = ["get", "name"];
+    this.map.addLayer({
+      id: "station-names", type: "symbol", source: "station-names", minzoom: 10,
+      layout: {
+        ...beside,
+        "text-field": ["format", name, {}, "\n", {}, ["image", ["get", "badges"]], {}] as never,
+        "text-font": ["Noto Sans Bold"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 11, 11, 15, 14],
+        "text-line-height": 1.35,
+        // Interchanges matter most when there isn't room for every name.
+        "symbol-sort-key": ["-", 0, ["get", "lines"]],
+      },
+      paint: ink,
+    });
     this.ready = true;
     this.queue.forEach((f) => f());
     this.queue = [];
@@ -142,6 +200,7 @@ export class Scene {
   setNetwork(routes: NetworkRoute[]): void {
     const order: Mode[] = ["bus", "streetcar", "subway"];
     const sorted = [...routes].sort((a, b) => order.indexOf(a.mode) - order.indexOf(b.mode));
+    this.routes = new Map(routes.map((r) => [r.id, r]));
     this.whenReady(() =>
       this.source("network").setData(
         // Night routes duplicate day ones, so the city view leaves them out.
@@ -150,12 +209,38 @@ export class Scene {
     );
   }
 
-  setStops(stops: StopRow[]): void {
-    this.whenReady(() => this.source("stops").setData(this.points(stops)));
+  /** `routes` must already be set, because station labels show their lines. */
+  setPlaces(list: Place[], byStop: Map<string, Place>): void {
+    this.places = byStop;
+    const stations = list.filter((p) => p.station);
+    this.whenReady(() => {
+      this.source("stops").setData(this.points(list.filter((p) => !p.station)));
+      this.source("stations").setData(lines(stations.flatMap((p) => p.dots.map((at) => point(at, { id: p.id })))));
+      const named = stations.map((p) => {
+        const serving = p.routes.flatMap((id) => this.routes.get(id) ?? []);
+        const badges = `lines ${p.routes.join(" ")}`;
+        if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving), { pixelRatio: 2 });
+        return point([p.lon, p.lat], { id: p.id, name: p.name, badges, lines: serving.length });
+      });
+      this.source("station-names").setData(lines(named));
+    });
   }
 
-  private points(stops: StopRow[]): GeoJSON.FeatureCollection {
-    return lines(stops.map((s) => ({ type: "Feature", properties: { id: s[0] }, geometry: { type: "Point", coordinates: [s[2], s[3]] } })));
+  private points(places: Place[]): GeoJSON.FeatureCollection {
+    const label = (p: Place) => {
+      const all = p.routes.map((id) => this.routes.get(id)?.short ?? id);
+      // Night routes shadow the day ones, so name them only where nothing else stops.
+      const day = all.filter((r) => !/^3\d\d$/.test(r));
+      return `${p.name}\n${(day.length ? day : all).join(" · ")}`;
+    };
+    return lines(places.map((p) => point([p.lon, p.lat], { id: p.id, label: label(p) })));
+  }
+
+  /** Only the focused line's stations, and never a second name under the pin. */
+  private filterStations(): void {
+    const only = this.focusStations && (["in", ["get", "id"], ["literal", this.focusStations]] as never);
+    this.map.setFilter("stations", only);
+    this.map.setFilter("station-names", ["all", only ?? true, ["!=", ["get", "id"], this.pinned?.id ?? ""]] as never);
   }
 
   setVehicles(rows: VehicleRow[], modes: Map<string, Mode>): void {
@@ -187,12 +272,14 @@ export class Scene {
     else this.me.remove();
   }
 
-  setFocus(focus: Focus | null, stops: StopRow[]): void {
+  setFocus(focus: Focus | null, stops: Place[]): void {
     this.focus = focus;
     this.whenReady(() => {
+      this.map.setLayoutProperty("live-stop-names", "visibility", focus ? "none" : "visible");
       this.map.setLayoutProperty("network", "visibility", focus ? "none" : "visible");
       this.map.setLayoutProperty("live-stops", "visibility", focus?.trip ? "none" : "visible");
-      this.source("focus-stops").setData(this.points(stops));
+      this.source("focus-stops").setData(this.points(stops.filter((p) => !p.station)));
+      this.focusStations = focus ? stops.filter((p) => p.station).map((p) => p.id) : null;
       if (!focus) {
         this.source("focus").setData(lines([]));
         this.source("gaps").setData(lines([]));
@@ -211,18 +298,20 @@ export class Scene {
     });
   }
 
-  private showPin(stop: StopRow | null): void {
+  private showPin(stop: Place | null): void {
+    this.pinned = stop;
+    this.filterStations();
     if (!stop) {
       this.pin.remove();
       return;
     }
-    this.pin.getElement().textContent = stop[1].replace(/ - .*Platform.*$/, "");
-    this.pin.setLngLat([stop[2], stop[3]]).addTo(this.map);
+    this.pin.getElement().textContent = stop.name;
+    this.pin.setLngLat([stop.lon, stop.lat]).addTo(this.map);
   }
 
   private drawGaps(): void {
     const f = this.focus;
-    if (!f || f.trip) {
+    if (!f || f.trip || !hasSchedule(f.route, this.city)) {
       void this.source("gaps").setData(lines([]));
       return;
     }
@@ -279,17 +368,34 @@ export class Scene {
     this.fit(b, { pitch: 20, bearing: 0, maxZoom: 14 });
   }
 
-  showStop(stop: StopRow): void {
+  /** The whole line, with the followed vehicle still picked out on it. */
+  showLine(v: Live): void {
+    this.setCamera("free");
+    const b = new maplibregl.LngLatBounds();
+    v.shape.forEach((p) => b.extend([p[0], p[1]]));
+    this.fit(b, { pitch: 20, bearing: 0, maxZoom: 14 });
+  }
+
+  /** Stop following: rise and settle where the vehicle was, instead of stopping dead. */
+  letGo(): void {
+    if (this.camera === "free") return;
+    this.setCamera("free");
+    this.map.easeTo({ zoom: Math.min(this.map.getZoom(), 15), pitch: 42, duration: calm() ? 0 : 1400 });
+  }
+
+  showStop(stop: Place): void {
     this.setCamera("free");
     const { top, bottom, left, right } = this.padding();
-    this.map.easeTo({ center: [stop[2], stop[3]], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
+    this.map.easeTo({ center: [stop.lon, stop.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
   }
 
   setCamera(c: Camera): void {
     if (this.camera === c && c === "free") return;
     this.camera = c;
     this.reframeAt = 0;
-    this.heading = null;
+    this.chase = null;
+    this.landsAt = null;
+    this.followZoom = FOLLOW.zoom;
     this.onCamera(c);
     this.map.triggerRepaint();
   }
@@ -321,7 +427,7 @@ export class Scene {
     const long = Math.max(1, (want * mpp) / (cars * len));
     const fat = Math.max(1, (3.6 * boost * mpp) / width);
     const head = along(v.shape, d);
-    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat });
+    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v });
     for (let i = 0; i < cars; i++) {
       const p = along(v.shape, Math.max(0, d - (i + 0.5) * len * long));
       out.push({ ...p, length: len * long, width: width * fat, height: height * Math.min(fat, 6), color });
@@ -341,9 +447,9 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : v.scheduled ? f.route.color : STATUS_COLOR[statusOf(v.late)], mine ? 4.5 : f.trip ? 1.4 : 1.8, cars);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 4.5 : f.trip ? 1.4 : 1.8, cars);
       }
-      if (f.trip) this.follow(f, f.trip, now);
+      if (f.trip) this.follow(f, f.trip, now, dt);
     } else {
       const mpp = metresPerPixel(this.map);
       for (const m of this.movers.values()) {
@@ -363,6 +469,7 @@ export class Scene {
       }
     }
     this.layer.cars = cars;
+    this.showHover(now);
 
     if (f && !f.trip && now - this.lastFrame > 2) {
       this.lastFrame = now;
@@ -371,23 +478,17 @@ export class Scene {
     if (this.camera !== "free") this.map.triggerRepaint();
   }
 
-  private follow(f: Focus, v: Live, now: number): void {
+  private follow(f: Focus, v: Live, now: number, dt: number): void {
     const d = this.shown.get(v.trip) ?? 0;
     const p = along(v.shape, d);
     const left = f.stopAt === null ? null : f.stopAt - d;
     this.layer.trail = left !== null && left > 5 ? { from: d, to: f.stopAt! } : null;
-    this.tag.getElement().textContent = [f.route.short, v.scheduled && "scheduled", left !== null && left >= 5 && formatDistance(left)].filter(Boolean).join(" · ");
+    this.label(this.tag, v, d, now);
     this.tag.setLngLat([p.lon, p.lat]).addTo(this.map);
 
     if (this.camera === "ride") {
-      const turn = this.heading === null ? 0 : ((p.bearing - this.heading + 540) % 360) - 180;
-      this.heading = this.heading === null ? p.bearing : this.heading + turn * 0.04;
       // Moving the camera inside a frame is not allowed, so do it just after.
-      queueMicrotask(() => {
-        if (this.camera !== "ride") return;
-        const { top, bottom, left: l, right } = this.padding();
-        this.map.jumpTo({ center: [p.lon, p.lat], zoom: 17.6, pitch: 66, bearing: this.heading!, padding: { top: Math.max(0, top - bottom), bottom: Math.max(0, bottom - top), left: Math.max(0, l - right), right: 0 } });
-      });
+      queueMicrotask(() => this.camera === "ride" && this.ride(v, p, dt));
     } else if (this.camera === "watch" && now > this.reframeAt) {
       const first = this.reframeAt === 0;
       this.reframeAt = now + 12;
@@ -408,20 +509,90 @@ export class Scene {
     }
   }
 
-  private click(point: maplibregl.Point): void {
-    const stop = this.map.queryRenderedFeatures([[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]], { layers: ["live-stops", "focus-stops"] })[0];
-    let best: { route: string; trip: string } | null = null;
-    let near = 18;
+  /** Fly to where the vehicle will be, then keep up with it. */
+  private ride(v: Live, p: { lon: number; lat: number; bearing: number }, dt: number): void {
+    const { top, bottom, left, right } = this.padding();
+    const padding = { top: Math.max(0, top - bottom), bottom: Math.max(0, bottom - top), left: Math.max(0, left - right), right: 0 };
+    const clock = performance.now();
+    if (this.landsAt === null) {
+      const fly = calm() ? 0 : FOLLOW.fly;
+      this.landsAt = clock + fly;
+      const ahead = (this.shown.get(v.trip) ?? 0) + distanceAt(v.knots, unix() + fly / 1000) - distanceAt(v.knots, unix());
+      const q = along(v.shape, ahead);
+      const to = { center: [q.lon, q.lat] as [number, number], zoom: this.followZoom, pitch: FOLLOW.pitch, bearing: q.bearing + FOLLOW.side, padding };
+      if (fly) this.map.flyTo({ ...to, duration: fly });
+      else this.map.jumpTo(to);
+      return;
+    }
+    if (clock < this.landsAt) return;
+    if (!this.chase) {
+      const c = this.map.getCenter();
+      this.chase = { lon: c.lng, lat: c.lat, bearing: this.map.getBearing(), zoom: this.map.getZoom() };
+    }
+    const c = this.chase;
+    const near = 1 - Math.exp(-dt / 0.35);
+    const turn = ((((p.bearing + FOLLOW.side - c.bearing + 540) % 360) + 360) % 360) - 180;
+    c.lon += (p.lon - c.lon) * near;
+    c.lat += (p.lat - c.lat) * near;
+    c.bearing += turn * (1 - Math.exp(-dt / 0.9));
+    c.zoom += (this.followZoom - c.zoom) * (1 - Math.exp(-dt / 0.2));
+    this.map.jumpTo({ center: [c.lon, c.lat], zoom: c.zoom, pitch: FOLLOW.pitch, bearing: c.bearing, padding });
+  }
+
+  /** Two lines on the map: where it goes, then the next stop and how far off it is. */
+  private label(marker: maplibregl.Marker, v: Live, d: number, now: number): void {
+    const { next, left } = between(v, d);
+    const stop = v.pattern.stops[next];
+    const time = timeAt(v, stop, now);
+    const place = this.places.get(stop)?.name ?? "";
+    const eta = time === null || time - now < 45 ? null : `${Math.max(1, Math.floor((time - now) / 60))} min`;
+    const text = [`to ${headed(v)}`, [left < 40 ? `At ${place}` : `Next ${place}`, left >= 40 && formatDistance(left), left >= 40 && eta, v.scheduled && "scheduled"].filter(Boolean).join(" · ")];
+    const el = marker.getElement();
+    if (el.dataset.text === text.join("\n")) return;
+    el.dataset.text = text.join("\n");
+    el.replaceChildren(...text.map((t, i) => Object.assign(document.createElement(i ? "span" : "b"), { textContent: t })));
+  }
+
+  private showHover(now: number): void {
+    const found = this.hoverAt && !this.map.isMoving() ? this.nearest(this.hoverAt, 16) : null;
+    const hit = found && found.trip !== this.focus?.trip?.trip ? found : null;
+    const overStop = this.hoverAt && !hit && !this.map.isMoving() && this.stopAt(this.hoverAt);
+    if (this.hoverAt && !this.map.isMoving()) this.map.getCanvas().style.cursor = hit || overStop ? "pointer" : "";
+    if (!hit) {
+      this.hover.remove();
+      return;
+    }
+    if (hit.live) this.label(this.hover, hit.live, this.shown.get(hit.trip) ?? 0, now);
+    else {
+      const el = this.hover.getElement();
+      const r = this.routes.get(hit.route);
+      el.textContent = r ? `${r.short} ${r.name}` : hit.route;
+      delete el.dataset.text;
+    }
+    this.hover.setLngLat([hit.lon, hit.lat]).addTo(this.map);
+  }
+
+  private nearest(point: maplibregl.Point, within: number): (Seen & { px: number }) | null {
+    let best: (Seen & { px: number }) | null = null;
     for (const s of this.seen) {
       const q = this.map.project([s.lon, s.lat]);
       const px = Math.hypot(q.x - point.x, q.y - point.y);
-      if (px < near) {
-        near = px;
-        best = s;
-      }
+      if (px < (best?.px ?? within)) best = { ...s, px };
     }
-    if (best && (!stop || near < 9)) this.onPick({ trip: best.trip, route: best.route });
-    else if (stop) this.onPick({ stop: String(stop.properties.id) });
+    return best;
+  }
+
+  private stopAt(point: maplibregl.Point): string | null {
+    if (!this.ready) return null;
+    const hit = this.map.queryRenderedFeatures([[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]], { layers: ["station-names", "stations", "live-stops", "focus-stops"] })[0];
+    return hit ? String(hit.properties.id) : null;
+  }
+
+  private click(point: maplibregl.Point): void {
+    const stop = this.stopAt(point);
+    const best = this.nearest(point, 18);
+    if (best && (!stop || best.px < 9)) this.onPick({ trip: best.trip, route: best.route });
+    else if (stop) this.onPick({ stop });
   }
 }
 

@@ -1,0 +1,31 @@
+/** Line badges drawn to an image, so station names on the map can carry them. */
+import type { NetworkRoute } from "../../shared/liveTypes";
+
+/** Black or white text, whichever reads better on a line's colour. */
+export function ink(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 160 ? "#1b1b1b" : "#fff";
+}
+
+/** A row of round badges at twice their shown size (18 px, 3 px apart). */
+export function badgeStrip(routes: NetworkRoute[]): ImageData {
+  const size = 36;
+  const step = size + 6;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, routes.length * step - 6);
+  canvas.height = size;
+  const c = canvas.getContext("2d")!;
+  c.font = "700 24px Figtree, system-ui, sans-serif";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  routes.forEach((r, i) => {
+    const x = i * step + size / 2;
+    c.fillStyle = r.color;
+    c.beginPath();
+    c.arc(x, size / 2, size / 2, 0, 2 * Math.PI);
+    c.fill();
+    c.fillStyle = ink(r.color);
+    c.fillText(r.short, x, size / 2 + 1.5);
+  });
+  return c.getImageData(0, 0, canvas.width, canvas.height);
+}

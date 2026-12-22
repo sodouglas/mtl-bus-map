@@ -192,6 +192,16 @@ export function timeAt(v: Live, stop: string, now: number): number | null {
   return null;
 }
 
+/** The stretch between two stops that a vehicle is on, `at` metres along its route. */
+export function between(v: Live, at: number): { next: number; progress: number; left: number } {
+  const { dist } = v.pattern;
+  const found = dist.findIndex((d) => d > at + 5);
+  const next = found < 0 ? dist.length - 1 : found;
+  const from = dist[Math.max(0, next - 1)];
+  const left = Math.max(0, dist[next] - at);
+  return { next, progress: dist[next] > from ? Math.min(1, Math.max(0, (at - from) / (dist[next] - from))) : 1, left };
+}
+
 export interface Gap {
   ahead: Live;
   behind: Live;

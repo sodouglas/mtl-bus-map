@@ -290,11 +290,19 @@ async function build(folder: string, sources: Source[]): Promise<void> {
           return (from = Math.round(at.d));
         });
       };
+      // TTC puts Vaughan Metropolitan Centre at the end of the tail track, 300 m past the platforms.
+      const given = (c: Call): number => {
+        const d = Math.round(c[3] * (metresPerUnit.get(trip.shape) ?? 1));
+        const s = stops.get(c[1]);
+        if (!src.prefix || !s) return d;
+        const at = snap(b.file.shapes[shape], s.lon, s.lat);
+        return Math.abs(at.d - d) > 150 && at.off < 100 ? Math.round(at.d) : d;
+      };
       const pattern = index(b.patternAt, b.file.patterns, key, (): Pattern => ({
         shape, dir: trip.dir, head: trip.head,
         stops: calls.map((c) => src.prefix + (station.get(c[1]) ?? c[1])),
         seqs: calls.map((c) => c[0]),
-        dist: src.calendar ? measured() : calls.map((c) => Math.round(c[3] * (metresPerUnit.get(trip.shape) ?? 1))),
+        dist: src.calendar ? measured() : calls.map((c) => given(c)),
       }));
       b.uses[pattern] = (b.uses[pattern] ?? 0) + 1;
       const offsets = calls.map((c) => c[2] - start);

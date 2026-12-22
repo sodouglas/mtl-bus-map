@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pattern, RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
-import { along, buildKnots, buildLive, classifyGap, distanceAt, findGaps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
+import { along, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
 
 // A street running due east for 3 km, then the same street back west.
 const LAT = 43.65;
@@ -86,4 +86,11 @@ test("a trip whose last prediction is well past is finished, not late", () => {
   const file: RouteFile = { id: "1", shapes: [loop], patterns: [pattern], profiles: [profile], trips: { x: [0, 0, 43000] } };
   assert.equal(buildLive(file, "x", "1", [[4, now - 700], [5, now - 600]], null, now), null);
   assert.ok(buildLive(file, "x", "1", [[4, now - 700], [5, now + 60]], null, now));
+});
+
+test("between says which stop is next and how far along the stretch it is", () => {
+  const v = { pattern } as Parameters<typeof between>[0];
+  assert.deepEqual(between(v, 1500), { next: 2, progress: 0.25, left: 1500 });
+  assert.equal(between(v, 0).next, 1);
+  assert.deepEqual(between(v, 6000), { next: 4, progress: 1, left: 0 });
 });
