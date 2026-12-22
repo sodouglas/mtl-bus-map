@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { MODE_LABELS, type RouteMode } from "../cityConfig";
 import type { RouteData } from "../types";
 import { RouteItem } from "./RouteItem";
 
 interface Props {
   routes: RouteData[];
+  /** The city's modes, in the order to list them. */
+  modes: RouteMode[];
   selectedIds: Set<string>;
   highlightedRouteIds: Set<string>;
   colorMap: Map<string, string>;
@@ -20,6 +23,7 @@ interface Props {
 
 export function SelectedIsland({
   routes,
+  modes,
   selectedIds,
   highlightedRouteIds,
   colorMap,
@@ -39,9 +43,12 @@ export function SelectedIsland({
   }, [allowHeaderCollapse]);
 
   const selectedRoutes = routes.filter((r) => selectedIds.has(r.id));
-  const selectedMetro = selectedRoutes.filter((r) => r.routeType === "metro");
-  const selectedBus = selectedRoutes.filter((r) => r.routeType === "bus");
-  const hasBothTypes = selectedMetro.length > 0 && selectedBus.length > 0;
+  const groups = modes
+    .map((mode) => ({
+      mode,
+      list: selectedRoutes.filter((r) => r.routeType === mode),
+    }))
+    .filter((g) => g.list.length > 0);
 
   if (selectedIds.size === 0) return null;
 
@@ -108,33 +115,25 @@ export function SelectedIsland({
       </div>
       {listVisible && (
         <div className="selected-island-items">
-          {hasBothTypes && (
-            <div className="selected-island-group-label">Metro</div>
-          )}
-          {selectedMetro.map((route) => (
-            <RouteItem
-              key={route.id}
-              route={route}
-              selected
-              colorOverride={route.color}
-              onToggle={onToggle}
-              highlighted={highlightedRouteIds.has(route.id)}
-              onHighlightRoute={onHighlightRoute}
-            />
-          ))}
-          {hasBothTypes && (
-            <div className="selected-island-group-label">Bus</div>
-          )}
-          {selectedBus.map((route) => (
-            <RouteItem
-              key={route.id}
-              route={route}
-              selected
-              colorOverride={colorMap.get(route.id)}
-              onToggle={onToggle}
-              highlighted={highlightedRouteIds.has(route.id)}
-              onHighlightRoute={onHighlightRoute}
-            />
+          {groups.map(({ mode, list }) => (
+            <Fragment key={mode}>
+              {groups.length > 1 && (
+                <div className="selected-island-group-label">
+                  {MODE_LABELS[mode]}
+                </div>
+              )}
+              {list.map((route) => (
+                <RouteItem
+                  key={route.id}
+                  route={route}
+                  selected
+                  colorOverride={colorMap.get(route.id) ?? route.color}
+                  onToggle={onToggle}
+                  highlighted={highlightedRouteIds.has(route.id)}
+                  onHighlightRoute={onHighlightRoute}
+                />
+              ))}
+            </Fragment>
           ))}
         </div>
       )}

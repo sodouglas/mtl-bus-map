@@ -656,6 +656,7 @@ export default function App() {
         )}
         <SelectedIsland
           routes={visibleRoutes}
+          modes={city.routeTypes}
           selectedIds={selectedIds}
           highlightedRouteIds={highlightedRouteIds}
           colorMap={colorMap}
