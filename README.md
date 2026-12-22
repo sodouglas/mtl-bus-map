@@ -14,7 +14,7 @@ A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://route
 - Pick your stop and it suggests when to leave, from a rough walking estimate.
 - Shows long gaps, bunched vehicles and service alerts.
 - Every view has its own link, so you can share a stop, a route or a trip.
-- An optional Live sky appearance: the map follows the sun and the weather over the city
+- An optional Live sky appearance: the map follows the sun and the weather over the city.
 
 **Route map ([routely.ca/map](https://routely.ca/map))**
 
