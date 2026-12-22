@@ -90,3 +90,26 @@ test("one empty feed doesn't wipe the map, but a lasting one is believed", async
   assert.equal(last, 0);
   assert.ok(poller.calls - before <= 24, `stays polite: ${poller.calls - before}`);
 });
+
+test("alerts keep what affects riders now, and use our ids for subway lines", async () => {
+  const text = (t: string) => ({ headerText: { translation: [{ text: t, language: "en" }] } });
+  const { poller } = setup((now) => new Response(new Uint8Array(FeedMessage.encode(
+    FeedMessage.fromObject({
+      header: { gtfsRealtimeVersion: "2.0", timestamp: now },
+      entity: [
+        { id: "1", alert: { effect: 1, activePeriod: [{ start: now - 60 }], informedEntity: [{ routeId: "5", stopId: "a" }, { routeId: "5", stopId: "b" }], ...text("Line 5: no service") } },
+        { id: "2", alert: { effect: 4, activePeriod: [{ start: now + 60 }], informedEntity: [{ routeId: "504" }], ...text("504: starts later") } },
+        { id: "3", alert: { effect: 6, activePeriod: [{ start: now - 60, end: now - 1 }], informedEntity: [{ routeId: "88" }], ...text("88: over") } },
+        { id: "4", alert: { effect: 10, informedEntity: [{ routeId: "5" }], ...text("Tell us about your experience") } },
+        { id: "5", alert: { effect: 6, informedEntity: [{ routeId: "504" }], ...text("– Route change, due to construction") } },
+        { id: "6", alert: { effect: 11, informedEntity: [{ stopId: "13863" }], ...text("Bloor-Yonge: Escalator out of service") } },
+      ],
+    }),
+  ).finish())));
+  const { body } = await respond(poller, "/alerts");
+  assert.deepEqual(JSON.parse(body).rows.map((r: unknown[]) => r.slice(0, 4)), [
+    ["closed", "Line 5: no service", ["S5"], []],
+    ["change", "Route change, due to construction", ["504"], []],
+    ["access", "Bloor-Yonge: Escalator out of service", [], ["13863"]],
+  ]);
+});

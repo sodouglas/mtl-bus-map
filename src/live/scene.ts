@@ -8,12 +8,12 @@ import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type S
 import { headed, type Place } from "./stations";
 import type { City } from "./cities";
 import type { Look } from "./trail";
-import { SIZE, VehicleLayer, metresPerPixel, type Car } from "./vehicles3d";
+import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
 
 maplibregl.setWorkerUrl(workerUrl);
 
 export const STATUS_COLOR: Record<Status, string> = { early: "#2f6fde", ontime: "#1f9462", late: "#dd6b10" };
-export const MODE_COLOR: Record<Mode, string> = { subway: "#d9a90b", streetcar: "#da251d", bus: "#56657c" };
+export const MODE_COLOR: Record<Mode, string> = { subway: "#d9a90b", streetcar: "#da251d", bus: "#3f5573" };
 
 export interface Focus {
   route: NetworkRoute;
@@ -51,9 +51,15 @@ interface Seen {
   trip: string;
   lon: number;
   lat: number;
+  /** Points along the vehicle, front to back, so that any part of it can be pressed. */
+  body: [number, number][];
+  /** Metres from that line to the vehicle's side. */
+  half: number;
   live?: Live;
 }
 
+/** Smallest drawn size in pixels, [whole length, width]. Real ones would vanish at city scale. */
+const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22, 6.5], bus: [14, 5.5] };
 const GLIDE = 30;
 /** Following: close enough to see a whole train, from behind and to one side. */
 const FOLLOW = { zoom: 16.7, pitch: 60, side: -32, fly: 2400 };
@@ -63,9 +69,19 @@ const lines = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ typ
 const point = (coordinates: [number, number], properties: GeoJSON.GeoJsonProperties): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "Point", coordinates } });
 const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
 
+interface Drawn {
+  cars: Car[];
+  glows: Glow[];
+  bullets: Bullet[];
+}
+
 export class Scene {
   onPick: (p: Pick) => void = () => undefined;
   onCamera: (c: Camera) => void = () => undefined;
+  /** The compass: called with the map's bearing whenever it turns. */
+  onTurn: (bearing: number) => void = () => undefined;
+  /** Finds the panels lying over the map, so what matters is framed in the part left clear. */
+  covers: () => { panel: DOMRect; bar: DOMRect; top: DOMRect } | null = () => null;
 
   private readonly map: maplibregl.Map;
   private readonly layer: VehicleLayer;
@@ -88,7 +104,7 @@ export class Scene {
   private lastFrame3d = 0;
   private reframeAt = 0;
   /** The moving camera's own position, eased towards the vehicle. Null until it has flown there. */
-  private chase: { lon: number; lat: number; bearing: number; zoom: number } | null = null;
+  private chase: { lon: number; lat: number; bearing: number; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } | null = null;
   private landsAt: number | null = null;
   private followZoom = FOLLOW.zoom;
   /** While the page itself is moving a free camera: where to, if that is a remembered look. */
@@ -98,6 +114,7 @@ export class Scene {
   private readonly hover: maplibregl.Marker;
   private readonly me: maplibregl.Marker;
   private timer = 0;
+  private credits = 0;
 
   constructor(container: HTMLElement, city: City) {
     this.city = city;
@@ -115,7 +132,13 @@ export class Scene {
       attributionControl: false,
     });
     this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: city.credit }), "bottom-right");
-    this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+    // Credits show in full first, then fold into their "i" so the map stays clear.
+    this.credits = window.setTimeout(() => {
+      const credit = container.querySelector(".maplibregl-ctrl-attrib");
+      credit?.classList.remove("maplibregl-compact-show");
+      credit?.removeAttribute("open");
+    }, 6000);
+    this.map.on("rotate", () => this.onTurn(this.map.getBearing()));
 
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
     this.tag = new maplibregl.Marker({ element: el("tag"), anchor: "bottom", offset: [0, -40] });
@@ -149,26 +172,33 @@ export class Scene {
 
   destroy(): void {
     clearInterval(this.timer);
+    clearTimeout(this.credits);
     this.map.remove();
   }
 
   private setup(): void {
     const empty = lines([]);
-    const firstLabel = "street-names";
     for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names"]) this.map.addSource(id, { type: "geojson", data: empty });
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
-    this.map.addLayer({ id: "network", type: "line", source: "network", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "subway", 3, "streetcar", 1.6, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.22, this.city.live ? 0.55 : 0.4] } }, "buildings");
-    this.map.addLayer({ id: "focus", type: "line", source: "focus", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": wide(3, 9), "line-opacity": 0.4 } }, "buildings");
+    const round = { "line-cap": "round", "line-join": "round" } as const;
+    // Rapid transit runs on a dark track bed, so its trains are what carries the colour.
+    const bed = dark ? "#0f1216" : "#3b414b";
+    this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.3, 0.65] } }, "buildings");
+    for (const from of ["network", "focus"]) {
+      const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
+      this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": bed, "line-width": wide(6, 20) } }, "buildings");
+      this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 0.9] } }, "buildings");
+    }
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
-    this.map.addLayer(this.layer, firstLabel);
+    this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": 1.5 } }, "vehicles-3d");
     dot("live-stops", "stops", 14.5);
     dot("focus-stops", "focus-stops", 11.5);
     this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
 
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const ink = { "text-color": dark ? "#f2f4f7" : "#1c2026", "text-halo-color": dark ? "#1b1e23" : "#ffffff", "text-halo-width": 1.6 };
+    const ink = { "text-color": "#ffffff", "text-halo-color": dark ? "#14171b" : "#343a44", "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 11.5 }, paint: ink });
@@ -267,8 +297,13 @@ export class Scene {
   setHiddenModes(modes: Set<Mode>): void {
     this.hiddenModes = modes;
     const shown = (["subway", "streetcar", "bus"] as Mode[]).filter((m) => !modes.has(m));
-    this.whenReady(() => this.map.setFilter("network", ["in", ["get", "mode"], ["literal", shown]]));
+    this.whenReady(() => {
+      this.map.setFilter("network", ["in", ["get", "mode"], ["literal", shown.filter((m) => m !== "subway")]]);
+      for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
+    });
   }
+
+  private linesShown = () => !this.focus && !this.hiddenModes.has("subway");
 
   setMe(at: { lon: number; lat: number } | null): void {
     if (at) this.me.setLngLat([at.lon, at.lat]).addTo(this.map);
@@ -280,6 +315,7 @@ export class Scene {
     this.whenReady(() => {
       this.map.setLayoutProperty("live-stop-names", "visibility", focus ? "none" : "visible");
       this.map.setLayoutProperty("network", "visibility", focus ? "none" : "visible");
+      for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
       this.map.setLayoutProperty("live-stops", "visibility", focus?.trip ? "none" : "visible");
       this.source("focus-stops").setData(this.points(stops.filter((p) => !p.station)));
       this.focusStations = focus ? stops.filter((p) => p.station).map((p) => p.id) : null;
@@ -341,7 +377,13 @@ export class Scene {
   /** Room taken by the panel, so the subject lands in the visible part of the map. */
   private padding() {
     const { clientWidth: w, clientHeight: h } = this.map.getContainer();
-    return w < 768 ? { top: 70, bottom: Math.round(h * 0.5), left: 40, right: 50 } : { top: 90, bottom: 90, left: 430, right: 90 };
+    const phone = w < 768;
+    const over = this.covers();
+    if (!over) return phone ? { top: 80, bottom: Math.round(h * 0.5), left: 40, right: 40 } : { top: 80, bottom: 100, left: 420, right: 80 };
+    const box = this.map.getContainer().getBoundingClientRect();
+    return phone
+      ? { top: over.top.bottom - box.top + 24, bottom: box.bottom - over.bar.top + 20, left: 40, right: 40 }
+      : { top: 70, bottom: box.bottom - over.bar.top + 40, left: over.panel.right - box.left + 50, right: 70 };
   }
 
   private fit(bounds: maplibregl.LngLatBounds, opts: { pitch: number; bearing: number; maxZoom: number }): void {
@@ -413,6 +455,12 @@ export class Scene {
     this.glide({ zoom: Math.min(this.map.getZoom(), 15), pitch: 42, duration: calm() ? 0 : 1400 });
   }
 
+  /** The compass button. */
+  faceNorth(): void {
+    this.setCamera("free");
+    this.glide({ bearing: 0, duration: calm() ? 0 : 700 });
+  }
+
   showStop(stop: Place): void {
     this.closeUp(stop);
   }
@@ -456,27 +504,47 @@ export class Scene {
     return d;
   }
 
-  private size = (mode: Mode) => (mode === "subway" ? this.city.train : SIZE[mode]);
+  private size = (mode: Mode, route: string) => (mode === "subway" ? (this.city.trainOn?.[route] ?? this.city.train) : SIZE[mode]);
 
-  private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Car[]): void {
-    const [cars, len, width, height] = this.size(mode);
-    const mpp = metresPerPixel(this.map);
-    const want = { subway: 30, streetcar: 23, bus: 15 }[mode] * boost;
-    const long = Math.max(1, (want * mpp) / (cars * len));
-    const fat = Math.max(1, (5.4 * boost * mpp) / width);
+  /** Seen from far away, full-size vehicles would hide the lines they run on. */
+  private shrink = () => Math.max(0.6, Math.min(1, (this.map.getZoom() - 8.5) / 3.7));
+
+  private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Drawn): void {
+    const [cars, len, width, height] = this.size(mode, route);
+    const mpp = metresPerPixel(this.map) * this.shrink();
+    const long = Math.max(1, (LEAST[mode][0] * boost * mpp) / (cars * len)) * len;
+    const wide = Math.max(width, LEAST[mode][1] * boost * mpp);
+    const tall = height * Math.min(wide / width, 6);
     const head = along(v.shape, d);
-    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v });
+    const body: [number, number][] = [[head.lon, head.lat]];
     for (let i = 0; i < cars; i++) {
-      const p = along(v.shape, Math.max(0, d - (i + 0.5) * len * long));
-      out.push({ ...p, length: len * long, width: width * fat, height: height * Math.min(fat, 6), color });
+      const p = along(v.shape, Math.max(0, d - (i + 0.5) * long));
+      out.cars.push({ ...p, length: long, width: wide, height: tall, color });
+      const q = along(v.shape, Math.max(0, d - (i + 1) * long));
+      body.push([q.lon, q.lat]);
     }
+    this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2 });
+
+    const tail = along(v.shape, Math.max(0, d - cars * long));
+    if (v.started) {
+      out.glows.push({ ...head, length: wide * 4, width: wide * 0.8, color: "#fff6dc" });
+      out.glows.push({ ...tail, bearing: tail.bearing + 180, length: wide * 5, width: wide * 0.6, color });
+    }
+    this.bullet(route, head, tall, mode, color, out);
+  }
+
+  /** The line's number at the front. Surface routes only once there is room to read them. */
+  private bullet(route: string, at: { lon: number; lat: number }, height: number, mode: Mode, color: string, out: Drawn): void {
+    if (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus) return;
+    const text = this.routes.get(route)?.short;
+    if (text) out.bullets.push({ lon: at.lon, lat: at.lat, height, text, color, size: mode === "subway" ? 20 : 23 });
   }
 
   private frame(): void {
     const now = unix();
     const dt = Math.min(1, now - this.lastFrame3d);
     this.lastFrame3d = now;
-    const cars: Car[] = [];
+    const out: Drawn = { cars: [], glows: [], bullets: [] };
     this.seen = [];
     const f = this.focus;
 
@@ -485,28 +553,32 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 4 : f.trip ? 1.4 : 1.8, cars);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#7b8492") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 3.4 : f.trip ? 1.3 : 1.6, out);
       }
       if (f.trip) this.follow(f, f.trip, now, dt);
     } else {
-      const mpp = metresPerPixel(this.map);
+      const mpp = metresPerPixel(this.map) * this.shrink();
       for (const m of this.movers.values()) {
         if (this.hiddenModes.has(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
-        const [n, len, width, height] = this.size(m.mode);
-        const length = Math.max(n * len, (m.mode === "bus" ? 13 : 19) * mpp);
-        const fat = Math.max(1, (m.mode === "bus" ? 5 : 6) * mpp / width);
-        cars.push({ lon, lat, bearing: m.bearing, length, width: width * fat, height: height * Math.min(fat, 6), color: m.color });
-        this.seen.push({ route: m.route, trip: m.trip, lon, lat });
+        const [n, len, least, height] = this.size(m.mode, m.route);
+        const length = Math.max(n * len, LEAST[m.mode][0] * mpp);
+        const width = Math.max(least, LEAST[m.mode][1] * mpp);
+        const tall = height * Math.min(width / least, 6);
+        out.cars.push({ lon, lat, bearing: m.bearing, length, width, height: tall, color: m.color });
+        const turn = (m.bearing * Math.PI) / 180;
+        const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];
+        this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2 });
+        this.bullet(m.route, { lon, lat }, tall, m.mode, m.color, out);
       }
       if (!this.hiddenModes.has("subway")) {
         for (const { route, live, color } of this.trains) {
           if (!live.started) continue;
-          this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.7, cars);
+          this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.2, out);
         }
       }
     }
-    this.layer.cars = cars;
+    Object.assign(this.layer, out);
     this.showHover(now);
 
     if (f && !f.trip && now - this.lastFrame > 2) {
@@ -565,7 +637,7 @@ export class Scene {
     if (clock < this.landsAt) return;
     if (!this.chase) {
       const c = this.map.getCenter();
-      this.chase = { lon: c.lng, lat: c.lat, bearing: this.map.getBearing(), zoom: this.map.getZoom() };
+      this.chase = { lon: c.lng, lat: c.lat, bearing: this.map.getBearing(), zoom: this.map.getZoom(), padding };
     }
     const c = this.chase;
     const near = 1 - Math.exp(-dt / 0.35);
@@ -574,7 +646,11 @@ export class Scene {
     c.lat += (p.lat - c.lat) * near;
     c.bearing += turn * (1 - Math.exp(-dt / 0.9));
     c.zoom += (this.followZoom - c.zoom) * (1 - Math.exp(-dt / 0.2));
-    this.map.jumpTo({ center: [c.lon, c.lat], zoom: c.zoom, pitch: FOLLOW.pitch, bearing: c.bearing, padding });
+    // Folding the panel moves the middle of the visible map. Drift there instead of jumping.
+    const settle = 1 - Math.exp(-dt / 0.3);
+    const to = (k: keyof typeof padding) => c.padding[k] + (padding[k] - c.padding[k]) * settle;
+    c.padding = { top: to("top"), bottom: to("bottom"), left: to("left"), right: to("right") };
+    this.map.jumpTo({ center: [c.lon, c.lat], zoom: c.zoom, pitch: FOLLOW.pitch, bearing: c.bearing, padding: c.padding });
   }
 
   /** Two lines on the map: where it goes, then the next stop and how far off it is. */
@@ -592,7 +668,7 @@ export class Scene {
   }
 
   private showHover(now: number): void {
-    const found = this.hoverAt && !this.map.isMoving() ? this.nearest(this.hoverAt, 16) : null;
+    const found = this.hoverAt && !this.map.isMoving() ? this.nearest(this.hoverAt, 8) : null;
     const hit = found && found.trip !== this.focus?.trip?.trip ? found : null;
     const overStop = this.hoverAt && !hit && !this.map.isMoving() && this.stopAt(this.hoverAt);
     if (this.hoverAt && !this.map.isMoving()) this.map.getCanvas().style.cursor = hit || overStop ? "pointer" : "";
@@ -611,10 +687,14 @@ export class Scene {
   }
 
   private nearest(point: maplibregl.Point, within: number): (Seen & { px: number }) | null {
+    const mpp = metresPerPixel(this.map);
     let best: (Seen & { px: number }) | null = null;
     for (const s of this.seen) {
-      const q = this.map.project([s.lon, s.lat]);
-      const px = Math.hypot(q.x - point.x, q.y - point.y);
+      const at = s.body.map((p) => this.map.project(p));
+      let px = Infinity;
+      for (let i = 1; i < at.length; i++) px = Math.min(px, toSegment(point, at[i - 1], at[i]));
+      // Zero anywhere on the vehicle itself, so a stop beside it can't win.
+      px = Math.max(0, px - s.half / mpp);
       if (px < (best?.px ?? within)) best = { ...s, px };
     }
     return best;
@@ -628,10 +708,19 @@ export class Scene {
 
   private click(point: maplibregl.Point): void {
     const stop = this.stopAt(point);
-    const best = this.nearest(point, 18);
-    if (best && (!stop || best.px < 9)) this.onPick({ trip: best.trip, route: best.route });
+    const best = this.nearest(point, matchMedia("(pointer: coarse)").matches ? 16 : 9);
+    // Pressing the train you already picked goes back to following it.
+    if (best && best.trip === this.focus?.trip?.trip && (!stop || best.px < 3)) return this.setCamera("ride");
+    if (best && (!stop || best.px < 3)) this.onPick({ trip: best.trip, route: best.route });
     else if (stop) this.onPick({ stop });
   }
+}
+
+/** Pixels from a point to a line between two others. */
+function toSegment(p: maplibregl.Point, a: maplibregl.Point, b: maplibregl.Point): number {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
 }
 
 export function formatDistance(m: number): string {

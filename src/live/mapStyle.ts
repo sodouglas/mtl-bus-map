@@ -1,10 +1,10 @@
 import type { StyleSpecification } from "maplibre-gl";
 
-/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the colour. */
+/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
 export function mapStyle(dark: boolean): StyleSpecification {
   const c = dark
-    ? { ground: "#1b1e23", water: "#10161d", park: "#1e2723", road: "#2b3037", major: "#363c45", rail: "#3b414a", building: "#2c3139", text: "#9aa3af", halo: "#1b1e23" }
-    : { ground: "#eceae4", water: "#c9d6dc", park: "#dce3d3", road: "#ffffff", major: "#ffffff", rail: "#cfcbc2", building: "#f8f7f4", text: "#5f6570", halo: "#f3f1ec" };
+    ? { ground: "#24282f", water: "#171c23", park: "#252d2b", road: "#333942", major: "#3d444e", rail: "#3a414a", building: "#30363f", text: "#9aa3af", halo: "#24282f" }
+    : { ground: "#b9bfc9", water: "#98a9ba", park: "#a8b5aa", road: "#d2d7df", major: "#dde1e7", rail: "#a0a7b3", building: "#a9b0bc", text: "#545c69", halo: "#c6cbd4" };
   const width = (z12: number, z18: number) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, z12 / 3, 12, z12, 18, z18] as never;
   const src = { source: "omt" } as const;
   const font = ["Noto Sans Regular"];
@@ -14,7 +14,7 @@ export function mapStyle(dark: boolean): StyleSpecification {
     sources: {
       omt: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
     },
-    light: { anchor: "map", position: [1.3, 210, 40], intensity: dark ? 0.25 : 0.35, color: "#ffffff" },
+    light: { anchor: "map", position: [1.3, 210, 40], intensity: dark ? 0.25 : 0.3, color: "#ffffff" },
     layers: [
       { id: "ground", type: "background", paint: { "background-color": c.ground } },
       { id: "park", type: "fill", ...src, "source-layer": "park", paint: { "fill-color": c.park } },
@@ -29,7 +29,7 @@ export function mapStyle(dark: boolean): StyleSpecification {
           "fill-extrusion-color": c.building,
           "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, ["coalesce", ["get", "render_height"], 6]],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": 0.55,
+          "fill-extrusion-opacity": 0.6,
         },
       },
       { id: "street-names", type: "symbol", ...src, "source-layer": "transportation_name", minzoom: 14, layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": font, "text-size": 11 }, paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.2 } },

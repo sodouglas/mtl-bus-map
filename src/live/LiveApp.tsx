@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
+import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
 import { CITIES, type City } from "./cities";
-import { loadNetwork, loadStops, useFeeds, useLives, useLoaded, useNow } from "./data";
+import { ALERTS, loadNetwork, loadStops, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
-import { CityPanel, RoutePanel, StopPanel, TripPanel, type Me } from "./panels";
-import { LocateButton } from "./LocateButton";
+import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
+import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
-import { toPlaces } from "./stations";
+import { toPlaces, type Place } from "./stations";
 import { cameFrom, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
 
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_LIVES: Live[] = [];
+const NO_ALERTS: AlertRow[] = [];
 
 export function LiveApp() {
   const [city, setCity] = useState(() => parseCity(location.hash));
@@ -53,15 +54,21 @@ function CityApp({ city }: { city: City }) {
     view.kind === "city" ? city.trains
     : view.kind === "stop" ? (byStop.get(view.stop)?.routes ?? []).join(" ")
     : view.route;
-  const paths = !city.live ? "" : [...new Set(["/vehicles", ...ids.split(" ").filter(Boolean).map((id) => (id.startsWith("S") ? "/subway" : `/route/${id}`))])].join(" ");
+  const paths = !city.live ? "" : [...new Set(["/vehicles", ALERTS, ...ids.split(" ").filter(Boolean).map((id) => (id.startsWith("S") ? "/subway" : `/route/${id}`))])].join(" ");
   const feeds = useFeeds(paths);
   const { lives, ready } = useLives(city, ids, feeds, now);
 
   const box = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const dock = useRef<HTMLElement>(null);
+  const needle = useRef<SVGSVGElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   useEffect(() => {
     const s = new Scene(box.current!, city);
     s.onCamera = setCamera;
+    s.onTurn = (deg) => needle.current?.style.setProperty("rotate", `${-deg}deg`);
+    s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
     s.onPick = (p) => go("stop" in p ? { kind: "stop", stop: p.stop } : { kind: "trip", route: p.route, trip: p.trip, stop: null });
     // Handing React an object that wraps a WebGL map: it can only exist after mount.
     setScene(s);
@@ -69,7 +76,6 @@ function CityApp({ city }: { city: City }) {
   }, [city]);
 
   // Leaving a view, or the page, notes how it looked so that Back can return to it.
-  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     const look = () => {
       const map = scene?.look();
@@ -157,9 +163,8 @@ function CityApp({ city }: { city: City }) {
     else scene.setCamera(chosen ? "watch" : "ride");
   }, [scene, place, canPlace, routeById, byStop]);
 
-  /** Resolves to a message for the rider, or null when all is well. `show` also flies there. */
-  const locate = useCallback(
-    (show = false) =>
+  const locate = useCallback<Locate>(
+    (then) =>
       new Promise<string | null>((done) => {
         if (!navigator.geolocation) return done("This browser can't share your location.");
         navigator.geolocation.getCurrentPosition(
@@ -171,14 +176,19 @@ function CityApp({ city }: { city: City }) {
               return done(other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${city.agency} area. Search for a stop instead.`);
             }
             setMe(at);
-            if (show) scene?.showMe(at);
+            if (then === "show") scene?.showMe(at);
+            if (then === "nearest") {
+              const far = (p: Place) => metres(at.lon, at.lat, p.lon, p.lat);
+              const best = places.filter((p) => p.station).reduce<Place | null>((a, p) => (a && far(a) <= far(p) ? a : p), null);
+              if (best) go({ kind: "stop", stop: best.id });
+            }
             done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : null);
           },
           (e) => done(e.code === e.PERMISSION_DENIED ? "Location is blocked for this site. Allow it in your browser's settings." : "Couldn't find your location. Try again."),
           { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 },
         );
       }),
-    [city, scene],
+    [city, scene, places],
   );
 
   // A new view starts at its top, not wherever the last one was scrolled to.
@@ -194,28 +204,45 @@ function CityApp({ city }: { city: City }) {
     scroll.current = 0;
   }, [page, ready, canPlace]);
 
+  // Folded to a card, for this page only: opening something else shows all of it.
+  const [folded, setFolded] = useState<string | null>(null);
+  const small = folded === page;
+
   const error = network.error ?? stopFile.error;
-  const shared = { city, from, now, me, routeById, byStop, failing: feeds.failing };
+  const alerts = (feeds.data[ALERTS] as Snapshot<AlertRow> | undefined)?.rows ?? NO_ALERTS;
+  const shared = { city, from, now, me, routeById, byStop, alerts };
+  const color = route?.color ?? "var(--ink)";
 
   return (
     <div className="live">
       <div className="map" ref={box} aria-label={`${city.live ? "Live" : "Scheduled"} 3D map of ${city.name} transit`} />
-      <LocateButton locate={locate} />
-      <main className="panel" ref={panel}>
-        <div className="page" key={page}>
+      <header className="top" ref={top}>
+        <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="26" height="26" />Routely</a>
+        <div className="cities" role="group" aria-label="City">
+          {Object.values(CITIES).map((c) => (
+            <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? scene?.showCity() : go({ kind: "city" }, c))}>{c.name}</button>
+          ))}
+        </div>
+      </header>
+      <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
+        <button type="button" className="fold" aria-expanded={!small} aria-label={small ? "Show all details" : "Show less"} title={small ? "Show all details" : "Show less"} onClick={() => setFolded(small ? null : page)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 15 6-6 6 6" /></svg>
+        </button>
+        <div className="page" key={page} style={{ "--c": color } as React.CSSProperties}>
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} trains={[...lives.values()].flat().filter((v) => v.started).length} hidden={hidden} setHidden={setHidden} query={query} setQuery={setQuery} showCity={() => scene?.showCity()} locate={locate} ready={ready} onHelp={() => setIntro(true)} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} hidden={hidden} setHidden={setHidden} query={query} setQuery={setQuery} locate={locate} ready={ready} />
         ) : view.kind === "route" ? (
-          <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} gaps={gaps} ready={ready} asOf={feedTime} />
+          <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (
-          <StopPanel {...shared} place={byStop.get(view.stop) ?? null} lives={lives} ready={ready} locate={locate} asOf={vehicles?.t} />
+          <StopPanel {...shared} place={byStop.get(view.stop) ?? null} lives={lives} ready={ready} locate={locate} />
         ) : (
-          <TripPanel {...shared} route={route} trip={trip} lives={sameWay} stopId={target} ready={ready} camera={camera} setCamera={(c) => (c === "free" ? scene?.letGo() : scene?.setCamera(c))} showLine={() => trip && scene?.showLine(trip)} locate={locate} chosen={view.stop !== null} />
+          <TripPanel {...shared} route={route} trip={trip} row={vehicles?.rows.find((r) => r[2] === view.trip) ?? null} lives={sameWay} stopId={target} ready={ready} camera={camera} setCamera={(c) => (c === "free" ? scene?.letGo() : scene?.setCamera(c))} showLine={() => trip && scene?.showLine(trip)} locate={locate} chosen={view.stop !== null} />
         )}
         </div>
       </main>
+      <Dock ref={dock} city={city} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
       {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} />}
     </div>
   );
