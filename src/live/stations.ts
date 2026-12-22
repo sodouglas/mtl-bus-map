@@ -12,6 +12,12 @@ export interface Place {
   /** Every stop id it covers. Trips refer to these, never to the merged place. */
   platforms: string[];
   station: boolean;
+  /** The station a street stop belongs to, when its name says so and it is close by. */
+  part: Place | null;
+  /** Its name without the station's, for when that is already on the map. Can be empty. */
+  short: string;
+  /** Routes at the street stops that belong to this station. */
+  outside: string[];
   /** Where to draw it: one dot per line, since an interchange's lines can be a block apart. */
   dots: [number, number][];
 }
@@ -28,6 +34,64 @@ export const stationName = (name: string) => name.replace(/ - .*Platform.*$/i, "
 /** "East - 504 King towards Broadview Station" → where it goes, without repeating the route. */
 export const headed = (v: Live) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");
 
+/** Street stops further from the station than this keep their own name. */
+const BESIDE = 350;
+
+/** Other names street stops use for a station. */
+const ALSO: Record<string, string[]> = { "Bloor-Yonge": ["Bloor", "Yonge"], "Main St": ["Main Street"] };
+
+const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’']/g, "").replace(/[–—]/g, "-").toLowerCase();
+
+/**
+ * What is left of a stop's name once its station is taken out, or null if it doesn't name one.
+ * "College St at Queens Park (Queen's Park Station)" → "College St at Queens Park"
+ * "Station McGill (De Maisonneuve / University)" → "De Maisonneuve / University"
+ */
+export function withoutStation(stop: string, station: string): string | null {
+  for (const phrase of [`${station} Station`, `Station ${station}`]) {
+    // Every form drops the same characters, so walk the original to find where the phrase sits.
+    for (let i = 0; i <= stop.length - 1; i++) {
+      if (i > 0 && /[\p{L}\d]/u.test(stop[i - 1])) continue;
+      let end = i;
+      while (end < stop.length && plain(stop.slice(i, end)).length < plain(phrase).length) end++;
+      if (plain(stop.slice(i, end)) !== plain(phrase) || /[\p{L}\d]/u.test(stop[end] ?? "")) continue;
+      const rest = `${stop.slice(0, i)} ${stop.slice(end)}`.replace(/\(\s*\)?\s*$/, "").replace(/\(\s*\)/, "").replace(/\s+/g, " ").trim();
+      return rest.replace(/^(at|[-–/])\s+/i, "").replace(/^\((.*)\)$/, "$1").replace(/\s+[-–/]$/, "").trim();
+    }
+  }
+  return null;
+}
+
+/** Ties each street stop to the station its name mentions. */
+function attach(stations: Place[], stops: Place[]): void {
+  for (const s of stops) {
+    // Longest name first, so "Sheppard West" wins over "Sheppard".
+    const near = stations.filter((p) => p.dots.some(([lon, lat]) => metres(lon, lat, s.lon, s.lat) < BESIDE)).sort((a, b) => b.name.length - a.name.length);
+    for (const p of near) {
+      const names = [p.name, ...(ALSO[p.name] ?? [])];
+      const short = names.map((n) => withoutStation(s.name, n)).find((n) => n !== null);
+      if (short === undefined || short === null) continue;
+      s.part = p;
+      s.short = short;
+      p.outside.push(...s.routes.filter((r) => !p.outside.includes(r)));
+      break;
+    }
+  }
+}
+
+/** The two sides of a street often share a name. True for all but the first of each such pair. */
+export function repeats(list: Place[]): Set<string> {
+  const first = new Map<string, Place[]>();
+  const again = new Set<string>();
+  for (const p of list) {
+    const key = p.name.replace(/ (North|South|East|West) Side$/, "");
+    const same = first.get(key) ?? [];
+    if (same.some((o) => metres(o.lon, o.lat, p.lon, p.lat) < 120)) again.add(p.id);
+    else first.set(key, [...same, p]);
+  }
+  return again;
+}
+
 const mean = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;
 
 export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean): { list: Place[]; byStop: Map<string, Place> } {
@@ -36,9 +100,11 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
   const groups = new Map<string, StopRow[][]>();
 
   for (const s of stops) {
-    const [id, name, lon, lat, routes] = s;
+    const [id, given, lon, lat, routes] = s;
+    // TTC cuts some names short, just before the closing bracket.
+    const name = given.includes("(") && !given.includes(")") ? `${given})` : given;
     if (!routes.some(isTrain)) {
-      const place: Place = { id, name, lon, lat, routes, platforms: [id], station: false, dots: [[lon, lat]] };
+      const place: Place = { id, name, lon, lat, routes, platforms: [id], station: false, part: null, short: name, outside: [], dots: [[lon, lat]] };
       list.push(place);
       byStop.set(id, place);
       continue;
@@ -66,12 +132,16 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
         routes: [...new Set(rows.flatMap((r) => r[4]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
         platforms: rows.map((r) => r[0]),
         station: true,
+        part: null,
+        short: name,
+        outside: [],
         dots,
       };
       stations.push(place);
       for (const r of rows) byStop.set(r[0], place);
     }
   }
+  attach(stations, list);
   // Stations first, so searching a name finds the station before the bus stops outside it.
   return { list: [...stations, ...list], byStop };
 }

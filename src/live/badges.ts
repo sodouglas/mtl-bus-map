@@ -1,10 +1,24 @@
 /** Line badges drawn to an image, so station names on the map can carry them. */
+import type { StyleImageMetadata } from "maplibre-gl";
 import type { NetworkRoute } from "../../shared/liveTypes";
 
 /** Black or white text, whichever reads better on a line's colour. */
 export function ink(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return r * 0.299 + g * 0.587 + b * 0.114 > 160 ? "#1b1b1b" : "#fff";
+}
+
+/** The white label of the chosen stop. Its middle stretches to fit the text. */
+export function pill(): [ImageData, Partial<StyleImageMetadata>] {
+  const [w, h] = [72, 56];
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [w, h];
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = "#fff";
+  c.beginPath();
+  c.roundRect(0, 0, w, h, h / 2);
+  c.fill();
+  return [c.getImageData(0, 0, w, h), { pixelRatio: 2, stretchX: [[34, 38]], stretchY: [[27, 29]], content: [22, 10, w - 22, h - 10] }];
 }
 
 /** A row of round badges at twice their shown size (18 px, 3 px apart). */

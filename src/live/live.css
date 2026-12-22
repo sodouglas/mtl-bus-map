@@ -191,14 +191,20 @@ input[type="search"]:hover { background: var(--press); }
 @media (max-width: 1180px) { .time > span, .status span { display: none; } }
 
 /* On the map */
-.tag, .pin { padding: 4px 11px; border-radius: 99px; background: rgb(18 21 26 / 0.94); color: #fff; font: 500 13.5px Figtree, system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+.tag { padding: 4px 11px; border-radius: 99px; background: rgb(18 21 26 / 0.94); color: #fff; font: 500 13.5px Figtree, system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
 .tag b, .tag span { display: block; }
 .tag b { font-weight: 600; }
 .tag:has(b) { padding: 7px 13px; border-radius: 12px; }
 .tag span { color: #c3c9d2; }
 .tag--hover { z-index: 2; }
-.pin { margin-top: -12px; background: #fff; color: #1c2026; font-weight: 600; box-shadow: 0 2px 8px rgb(10 14 20 / 0.4); }
-.pin::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 12px; background: #fff; }
+.card { z-index: 3; width: max-content; max-width: min(300px, 84vw); padding: 9px 12px; border-radius: 12px; box-shadow: var(--shadow); white-space: normal; }
+.card > b { line-height: 1.3; text-wrap: balance; }
+.card-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.card-row .badge { flex: none; min-width: 34px; padding: 0 5px; font-size: 12.5px; font-style: normal; line-height: 19px; }
+.card-row .badge--subway { min-width: 19px; padding: 0; }
+.card-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-row b { flex: none; padding-left: 8px; }
+.card-rest { margin-top: 5px; color: var(--dim); font-size: 13px; }
 .me { width: 18px; height: 18px; border-radius: 50%; background: #2f7bff; border: 3px solid #fff; box-shadow: 0 0 0 7px rgb(47 123 255 / 0.22), 0 1px 4px rgb(0 0 0 / 0.4); }
 .maplibregl-ctrl-attrib { color: #333a45; }
 .maplibregl-ctrl-bottom-right { bottom: 58px !important; }
