@@ -78,7 +78,12 @@ const point = (coordinates: [number, number], properties: GeoJSON.GeoJsonPropert
 const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
 
 /** Where a card's middle sits, in pixels from its stop. */
-type Side = [number, number];
+/** Which way the card lies from its stop: right is 1, down is 1. */
+type Side = [x: number, y: number];
+const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 1], [-1, 1]];
+/** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
+const REREAD = 30;
+const PATIENCE = 0.6;
 
 interface Drawn {
   cars: Car[];
@@ -130,6 +135,8 @@ export class Scene {
   private readonly me: maplibregl.Marker;
   /** The stop under the pointer, and what is coming to it. */
   private over: { place: Place; since: number; asked: number; coming: Arrivals[] | null; side: Side | null } | null = null;
+  /** What was last read for each stop, so pointing at it again soon has an answer at once. */
+  private readonly read = new Map<string, { at: number; coming: Arrivals[] }>();
   private timer = 0;
   private credits = 0;
 
@@ -793,36 +800,49 @@ export class Scene {
     this.hover.setLngLat([hit.lon, hit.lat]).addTo(this.map);
   }
 
-  /** Pointing at a stop: its label gives way to a card with what is coming. */
+  /**
+   * Pointing at a stop: its label gives way to a card with what is coming. The card waits for the
+   * times so that it appears once, complete. Only when they are slow does it appear without them.
+   */
   private showCard(id: string | null, now: number): void {
     const place = id && id !== this.pinned?.id ? this.places.get(id) : undefined;
     if (place !== this.over?.place) {
       if (this.over) this.fade(this.over.place, false);
-      this.over = place ? { place, since: now, asked: 0, coming: null, side: null } : null;
-      if (place) this.fade(place, true);
-      else this.card.remove();
+      this.card.remove();
+      const known = place && this.read.get(place.id);
+      const fresh = known && now - known.at < REREAD ? known : null;
+      this.over = place ? { place, since: now, asked: fresh?.at ?? 0, coming: fresh?.coming ?? null, side: null } : null;
     }
     const over = this.over;
     if (!over) return;
     // A pointer passing by shouldn't ask for anything.
-    if (now - over.since > 0.15 && now - over.asked > 30) {
+    if (now - over.since > 0.15 && now - over.asked > REREAD) {
       over.asked = now;
       this.arrivals(over.place).then(
-        (a) => (over.coming = a),
+        (coming) => {
+          over.coming = coming;
+          if (coming.length) this.read.set(over.place.id, { at: now, coming });
+        },
         () => (over.coming ??= []),
       );
     }
-    if (this.fill(over.place, over.coming, now)) over.side = null;
-    this.card.setLngLat([over.place.lon, over.place.lat]).addTo(this.map);
-    over.side ??= this.clearest(over.place);
-    this.card.setOffset(over.side);
+    if (!over.coming && now - over.since < PATIENCE) return;
+    const changed = this.fill(over.place, over.coming, now);
+    if (over.side && !changed) return;
+    if (!over.side) {
+      this.fade(over.place, true);
+      this.card.setLngLat([over.place.lon, over.place.lat]).addTo(this.map);
+    }
+    // It stays on its side as it grows, unless it no longer fits there.
+    if (!over.side || this.blocked(over.place, over.side)) over.side = this.clearest(over.place);
+    this.card.setOffset(this.beside(over.side));
   }
 
   private fade(place: Place, gone: boolean): void {
     for (const source of ["stops", "focus-stops", "station-names"]) this.map.setFeatureState({ source, id: place.id }, { gone });
   }
 
-  /** Writes the card. True when it changed, and may need another spot. */
+  /** Writes the card. True when it changed, and so may have changed size. */
   private fill(place: Place, coming: Arrivals[] | null, now: number): boolean {
     const beside = place.part && !this.focus;
     const title = beside ? place.short || place.name : place.name;
@@ -835,7 +855,7 @@ export class Scene {
     const listed = new Set(rows.map((r) => r.route));
     const rest = this.numbers([...place.routes, ...place.outside].filter((id) => !listed.has(id)), 8);
     const el = this.card.getElement();
-    const key = JSON.stringify([place.id, title, rows, rest, planned]);
+    const key = JSON.stringify([place.id, title, rows, rest, planned, !coming]);
     if (el.dataset.text === key) return false;
     el.dataset.text = key;
     const make = (tag: string, className: string, ...inside: (Node | string)[]) => {
@@ -853,30 +873,46 @@ export class Scene {
       make("b", "", title),
       ...rows.filter((r) => this.routes.has(r.route)).map((r) => make("div", "card-row", badge(r.route), make("span", "", r.head), make("b", "", r.times))),
       ...(rest ? [make("div", "card-rest", rows.length ? `Also ${rest}` : rest)] : []),
+      ...(coming ? [] : [make("div", "card-rest", "Getting times")]),
       ...(planned ? [make("div", "card-rest", "Times from the timetable")] : []),
     );
     return true;
   }
 
-  /** The side of a stop where the card hides the fewest other labels, stops and lines' ends. */
-  private clearest(place: Place): Side {
+  /** How far the card's middle is from its stop, so that its near edge stays put whatever its size. */
+  private beside([x, y]: Side): [number, number] {
     const el = this.card.getElement();
-    const [w, h, gap] = [el.offsetWidth, el.offsetHeight, 16];
+    const gap = x && y ? 8 : 16;
+    return [x * (gap + el.offsetWidth / 2), y * (gap + el.offsetHeight / 2)];
+  }
+
+  /** Where the card would be on the map, in pixels. */
+  private boxAt(place: Place, side: Side): { x: number; y: number; w: number; h: number } {
+    const { offsetWidth: w, offsetHeight: h } = this.card.getElement();
     const at = this.map.project([place.lon, place.lat]);
+    const [dx, dy] = this.beside(side);
+    return { x: at.x + dx - w / 2, y: at.y + dy - h / 2, w, h };
+  }
+
+  /** How many things the card would be cut off by: the map's edge and the panels. */
+  private blocked(place: Place, side: Side): number {
+    const { x, y, w, h } = this.boxAt(place, side);
     const box = this.map.getContainer().getBoundingClientRect();
     const over = this.covers();
-    const sides: Side[] = [[0, -gap - h / 2], [0, gap + h / 2], [gap + w / 2, 0], [-gap - w / 2, 0], ...[-1, 1].flatMap((y) => [1, -1].map((x): Side => [x * (gap / 2 + w / 2), y * (gap / 2 + h / 2)]))];
-    let best = sides[0];
+    const outside = x < 6 || y < 6 || x + w > box.width - 6 || y + h > box.height - 6;
+    const under = (over ? [over.panel, over.bar, over.top] : []).filter((r) => x < r.right - box.left + 6 && x + w > r.left - box.left - 6 && y < r.bottom - box.top + 6 && y + h > r.top - box.top - 6);
+    return Number(outside) + under.length;
+  }
+
+  /** The side of a stop where the card hides the fewest other labels, stops and lines' ends. */
+  private clearest(place: Place): Side {
+    let best = SIDES[0];
     let least = Infinity;
-    for (const side of sides) {
-      const [x, y] = [at.x + side[0] - w / 2, at.y + side[1] - h / 2];
+    for (const side of SIDES) {
+      const { x, y, w, h } = this.boxAt(place, side);
       const hits = new Set(this.map.queryRenderedFeatures([[x, y], [x + w, y + h]], { layers: ["pin", "station-names", "stations", "live-stops", "live-stop-names", "focus-stops", "focus-stop-names"] }).map((f) => `${f.layer.id} ${f.properties.id}`));
       const own = [...hits].filter((k) => k.endsWith(` ${place.id}`)).length;
-      let cost = hits.size - own;
-      if (x < 6 || y < 6 || x + w > box.width - 6 || y + h > box.height - 6) cost += 100;
-      for (const r of over ? [over.panel, over.bar, over.top] : []) {
-        if (x < r.right - box.left + 6 && x + w > r.left - box.left - 6 && y < r.bottom - box.top + 6 && y + h > r.top - box.top - 6) cost += 100;
-      }
+      const cost = hits.size - own + 100 * this.blocked(place, side);
       if (cost < least) [best, least] = [side, cost];
     }
     return best;
