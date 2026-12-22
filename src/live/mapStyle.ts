@@ -10,11 +10,9 @@ const faces = (latin: string, ext: string) => [
   { url: new URL(latin, location.href).href, "unicode-range": ["U+0000-00FF", "U+0152-0153", "U+2000-206F", "U+2122"] },
 ];
 
-/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
-export function mapStyle(dark: boolean): StyleSpecification {
-  const c = dark
-    ? { ground: "#24282f", water: "#171c23", park: "#252d2b", road: "#333942", major: "#3d444e", rail: "#3a414a", building: "#30363f", text: "#9aa3af", halo: "#24282f" }
-    : { ground: "#b9bfc9", water: "#98a9ba", park: "#a8b5aa", road: "#d2d7df", major: "#dde1e7", rail: "#a0a7b3", building: "#a9b0bc", text: "#545c69", halo: "#c6cbd4" };
+/** Our own near-black style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
+export function mapStyle(): StyleSpecification {
+  const c = { ground: "#0a0a0a", water: "#000000", park: "#0e100f", road: "#1c1c1c", major: "#262626", rail: "#242424", building: "#1f1f1f", text: "#8f8f8f", halo: "#0a0a0a" };
   const width = (z12: number, z18: number) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, z12 / 3, 12, z12, 18, z18] as never;
   const src = { source: "omt" } as const;
   const font = ["Geist Regular"];
@@ -28,7 +26,7 @@ export function mapStyle(dark: boolean): StyleSpecification {
     sources: {
       omt: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
     },
-    light: { anchor: "map", position: [1.3, 210, 40], intensity: dark ? 0.25 : 0.3, color: "#ffffff" },
+    light: { anchor: "map", position: [1.3, 210, 40], intensity: 0.25, color: "#ffffff" },
     layers: [
       { id: "ground", type: "background", paint: { "background-color": c.ground } },
       { id: "park", type: "fill", ...src, "source-layer": "park", paint: { "fill-color": c.park } },

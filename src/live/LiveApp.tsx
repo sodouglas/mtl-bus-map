@@ -246,7 +246,7 @@ function CityApp({ city }: { city: City }) {
     <div className="live">
       <div className="map" ref={box} aria-label={`3D map of ${city.name} transit`} />
       <header className="top" ref={top}>
-        <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="26" height="26" />Routely</a>
+        <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>
         <div className="cities" role="group" aria-label="City">
           {Object.values(CITIES).map((c) => (
             <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? seeAll() : go({ kind: "city" }, c))}>{c.name}</button>

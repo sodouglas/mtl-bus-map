@@ -143,12 +143,11 @@ export class Scene {
   constructor(container: HTMLElement, city: City) {
     this.city = city;
     this.layer = new VehicleLayer(city.centre);
-    const dark = matchMedia("(prefers-color-scheme: dark)");
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
-      style: mapStyle(dark.matches),
+      style: mapStyle(),
       center: city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       ...CITY_ANGLE,
@@ -204,11 +203,10 @@ export class Scene {
   private setup(): void {
     const empty = lines([]);
     for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     // Rapid transit runs on a dark track bed, so its trains are what carries the colour.
-    const bed = dark ? "#0f1216" : "#3b414b";
+    const bed = "#141414";
     this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.3, 0.65] } }, "buildings");
     for (const from of ["network", "focus"]) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
@@ -218,14 +216,14 @@ export class Scene {
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
-      this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": 1.5 } }, "vehicles-3d");
+      this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
     dot("live-stops", "stops", 14.5);
     dot("focus-stops", "focus-stops", 11.5);
-    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#2a2f37", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
+    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
     const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, 1] as never;
-    const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": "#ffffff", "text-halo-color": dark ? "#14171b" : "#343a44", "text-halo-width": 1.3 };
+    const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": "#ffffff", "text-halo-color": "#0a0a0a", "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Geist Regular"], "text-size": 11.5 }, paint: lettering });
@@ -248,14 +246,14 @@ export class Scene {
     });
     // Drawn last, so it is placed first and every other label makes room for it.
     this.map.addImage("pill", ...pill());
-    this.map.addLayer({ id: "pin-dot", type: "circle", source: "pin", paint: { "circle-radius": wide(4, 8), "circle-color": "#2a2f37", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } }, "vehicles-3d");
+    this.map.addLayer({ id: "pin-dot", type: "circle", source: "pin", paint: { "circle-radius": wide(4, 8), "circle-color": "#262626", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } }, "vehicles-3d");
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
         "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
         "icon-image": "pill", "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
-      paint: { "text-color": "#1c2026" },
+      paint: { "text-color": "#0a0a0a" },
     });
     this.ready = true;
     this.queue.forEach((f) => f());

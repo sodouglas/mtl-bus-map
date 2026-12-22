@@ -181,6 +181,8 @@ async function liveShots(page, variant) {
     const tag = await page.locator(".tag").boundingBox();
     const at = { x: tag.x + tag.width / 2, y: tag.y + tag.height };
     await slide(page, { x: 195, y: 250 }, at, { x: 195, y: crop.y + 70 });
+    // Off the map, or the stop under the pointer shows its card.
+    await page.mouse.move(195, 838);
     await rest(page, 8000);
     await save(page, "live-trip", variant, crop);
   } else {
@@ -217,6 +219,7 @@ async function liveShots(page, variant) {
     await rest(page, 5000);
   }
   await centre(middle);
+  await page.mouse.move(mobile ? 195 : 100, mobile ? 838 : 4);
   await rest(page, 8000);
   await save(page, "live-route", variant, mobile ? clear : whole);
 }

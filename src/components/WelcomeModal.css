@@ -8,7 +8,8 @@
   --wm-hover: var(--surface-active, rgba(0, 0, 0, 0.06));
   --wm-ring: var(--focus-ring, #3a86ff);
   /* Darker than --focus-ring so white button text passes 4.5:1. */
-  --wm-accent: #1d5fd1;
+  --wm-accent: var(--accent-fill, #1d5fd1);
+  --wm-on-accent: var(--accent-ink, #fff);
 
   position: fixed;
   inset: 0;
@@ -148,7 +149,7 @@
   min-height: 44px;
   padding: 8px 18px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--control-radius, 10px);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -182,7 +183,7 @@
 
 .welcome-modal__footer .welcome-modal__primary {
   background: var(--wm-accent);
-  color: #fff;
+  color: var(--wm-on-accent);
 }
 
 .welcome-modal__footer .welcome-modal__primary:hover {
