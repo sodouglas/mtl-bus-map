@@ -28,5 +28,5 @@ export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? "/",
   // MapLibre's worker is an ES module that shares a chunk with the main bundle.
   worker: { format: "es" },
-  build: { rolldownOptions: { input: { main: page("index.html"), live: page("live.html") } } },
+  build: { rolldownOptions: { input: { live: page("index.html"), map: page("map.html"), moved: page("live.html") } } },
 });

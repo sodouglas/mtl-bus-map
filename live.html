@@ -2,15 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Routely Live | Toronto and Montréal transit in 3D</title>
-    <meta name="description" content="Watch your TTC bus, streetcar or train approach your stop on a live 3D map, and see the Montréal metro run to schedule." />
-    <meta name="theme-color" content="#b9bfc9" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#24282f" media="(prefers-color-scheme: dark)" />
+    <title>Routely Live</title>
+    <link rel="canonical" href="https://routely.ca/" />
+    <!-- The live map used to be here. Views live in the hash, so keep it: shared links open the same view. -->
+    <script>
+      location.replace("./" + location.search + location.hash);
+    </script>
+    <noscript><meta http-equiv="refresh" content="0; url=./" /></noscript>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/live/main.tsx"></script>
+    <a href="./">The live map has moved</a>
   </body>
 </html>
