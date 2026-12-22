@@ -384,9 +384,17 @@ export class Scene {
   }
 
   showStop(stop: Place): void {
+    this.closeUp(stop);
+  }
+
+  showMe(at: { lon: number; lat: number }): void {
+    this.closeUp(at);
+  }
+
+  private closeUp(at: { lon: number; lat: number }): void {
     this.setCamera("free");
     const { top, bottom, left, right } = this.padding();
-    this.map.easeTo({ center: [stop.lon, stop.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
+    this.map.easeTo({ center: [at.lon, at.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
   }
 
   setCamera(c: Camera): void {

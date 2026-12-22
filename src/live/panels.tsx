@@ -76,7 +76,7 @@ export function CityPanel(p: Shared & {
   trains: number;
   hidden: Set<Mode>;
   setHidden: (m: Set<Mode>) => void;
-  locate: () => Promise<string | null>;
+  locate: (show?: boolean) => Promise<string | null>;
   onHelp: () => void;
   ready: boolean;
 }) {
@@ -102,7 +102,7 @@ export function CityPanel(p: Shared & {
   const nearby = useMemo(() => {
     if (!p.me) return null;
     const { lon, lat } = p.me;
-    return p.places.map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).sort((a, b) => a.m - b.m).slice(0, 8);
+    return p.places.map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).sort((a, b) => a.m - b.m).slice(0, 5);
   }, [p.me, p.places]);
 
   const toggle = (m: Mode) => {
@@ -153,14 +153,14 @@ export function CityPanel(p: Shared & {
           {found.places.map((s) => placeRow(s))}
           {!found.routes.length && !found.places.length && <li className="note">Nothing matches. Try a name like “{p.city.live ? "Spadina" : "Berri"}”.</li>}
         </ul>
-      ) : nearby ? (
-        <>
-          <h2>Closest stops</h2>
-          <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
-        </>
       ) : (
         <>
-          <button type="button" className="primary" onClick={() => void p.locate().then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>
+          {nearby ? (
+            <>
+              <h2>{p.city.live ? "Closest stops" : "Closest stations"}</h2>
+              <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
+            </>
+          ) : <button type="button" className="primary" onClick={() => void p.locate(true).then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>}
           {message && <p className="note" role="status">{message}</p>}
           <h2>Lines</h2>
           <ul className="list">
@@ -256,7 +256,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
   );
 }
 
-export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, Live[]>; ready: boolean; locate: () => Promise<string | null>; asOf: number | undefined }) {
+export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, Live[]>; ready: boolean; locate: (show?: boolean) => Promise<string | null>; asOf: number | undefined }) {
   const [message, setMessage] = useState<string | null>(null);
   const { place } = p;
   if (!place) return <p className="note">Loading stop…</p>;
@@ -326,7 +326,7 @@ export function TripPanel(p: Shared & {
   camera: Camera;
   setCamera: (c: Camera) => void;
   showLine: () => void;
-  locate: () => Promise<string | null>;
+  locate: (show?: boolean) => Promise<string | null>;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [all, setAll] = useState(false);

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
-import type { City } from "./cities";
+import { CITIES, type City } from "./cities";
 import { loadNetwork, loadStops, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, RoutePanel, StopPanel, TripPanel, type Me } from "./panels";
-import { Scene, type Camera, type Focus } from "./scene";
+import { LocateButton } from "./LocateButton";
+import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces } from "./stations";
 import { go, parseCity, parseView, type View } from "./view";
 
@@ -126,22 +127,28 @@ function CityApp({ city }: { city: City }) {
     else scene.setCamera(chosen ? "watch" : "ride");
   }, [scene, place, canPlace, routeById, byStop]);
 
+  /** Resolves to a message for the rider, or null when all is well. `show` also flies there. */
   const locate = useCallback(
-    () =>
+    (show = false) =>
       new Promise<string | null>((done) => {
         if (!navigator.geolocation) return done("This browser can't share your location.");
         navigator.geolocation.getCurrentPosition(
-          (p) => {
-            const at = { lon: p.coords.longitude, lat: p.coords.latitude };
-            if (metres(at.lon, at.lat, ...city.centre) > city.reach) return done(`You're outside the ${city.agency} area. Search for a stop instead.`);
+          ({ coords }) => {
+            const at = { lon: coords.longitude, lat: coords.latitude };
+            const covers = (c: City) => metres(at.lon, at.lat, ...c.centre) <= c.reach;
+            if (!covers(city)) {
+              const other = Object.values(CITIES).find(covers);
+              return done(other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${city.agency} area. Search for a stop instead.`);
+            }
             setMe(at);
-            done(null);
+            if (show) scene?.showMe(at);
+            done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : null);
           },
-          () => done("Location is off. Search for a stop instead."),
-          { timeout: 8000, maximumAge: 60_000 },
+          (e) => done(e.code === e.PERMISSION_DENIED ? "Location is blocked for this site. Allow it in your browser's settings." : "Couldn't find your location. Try again."),
+          { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 },
         );
       }),
-    [city],
+    [city, scene],
   );
 
   // A new view starts at its top, not wherever the last one was scrolled to.
@@ -158,6 +165,7 @@ function CityApp({ city }: { city: City }) {
   return (
     <div className="live">
       <div className="map" ref={box} aria-label={`${city.live ? "Live" : "Scheduled"} 3D map of ${city.name} transit`} />
+      <LocateButton locate={locate} />
       <main className="panel" ref={panel}>
         <div className="page" key={page}>
         {error ? (
