@@ -18,3 +18,12 @@ class_name = "LiveFeed"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LiveFeed"]
+
+# Pull requests get their own copy of the Worker, with its own Durable Object.
+# Preview pages call their own address, so no other origin needs access.
+[previews.vars]
+ALLOWED_ORIGINS = ""
+
+[[previews.durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveFeed"
