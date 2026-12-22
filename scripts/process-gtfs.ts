@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { writeFileSync, readFileSync, mkdirSync, existsSync } from "fs";
-import { join, dirname } from "path";
+import { basename, join, dirname } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -15,6 +15,8 @@ interface AgencySource {
 
 interface CityGTFS {
   id: string;
+  /** The agency the city's map is useless without. The others are skipped if they fail. */
+  main: string;
   name: string;
   sources: AgencySource[];
   output: string;
@@ -23,6 +25,7 @@ interface CityGTFS {
 const CITIES: CityGTFS[] = [
   {
     id: "stm",
+    main: "stm",
     name: "Montreal (Greater)",
     sources: [
       {
@@ -95,6 +98,7 @@ const CITIES: CityGTFS[] = [
   },
   {
     id: "ttc",
+    main: "ttc",
     name: "Toronto TTC",
     sources: [
       {
@@ -106,6 +110,9 @@ const CITIES: CityGTFS[] = [
     output: join(__dirname, "../public/routes-data-ttc.json"),
   },
 ];
+
+// Where the finished files are already published, for when an agency refuses a download.
+const PUBLISHED = ["https://routely-live.sodouglas.workers.dev", "https://routely.ca"];
 
 interface StopData {
   name: string;
@@ -187,7 +194,7 @@ async function fetchWithRetry(
   let lastErr: unknown;
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      const res = await fetch(url, opts);
+      const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(120_000) });
       if (res.ok || res.status === 304 || res.status === 404) return res;
       // Retry on 5xx
       if (res.status >= 500 && attempt < retries) {
@@ -258,6 +265,28 @@ function parseCSV(content: string): Record<string, string>[] {
     rows.push(row);
   }
   return rows;
+}
+
+/** Rows whose `column` is in `wanted`, read one line at a time so a huge file fits in memory. */
+function* rowsOf(content: string, column: string, wanted: Set<string>): Generator<Record<string, string>> {
+  const clean = (v: string | undefined) => (v ?? "").trim().replace(/^"(.*)"$/, "$1");
+  let headers: string[] | null = null;
+  let at = -1;
+  for (let start = 0; start < content.length; ) {
+    let end = content.indexOf("\n", start);
+    if (end < 0) end = content.length;
+    const line = content.slice(start, end).trimEnd();
+    start = end + 1;
+    if (!line) continue;
+    const values = splitCSVLine(line);
+    if (!headers) {
+      headers = values.map(clean);
+      at = headers.indexOf(column);
+      continue;
+    }
+    if (!wanted.has(clean(values[at]))) continue;
+    yield Object.fromEntries(headers.map((h, i) => [h, clean(values[i])]));
+  }
 }
 
 function splitCSVLine(line: string): string[] {
@@ -455,9 +484,15 @@ async function processAgency(
   }
 
   console.log(`  Parsing stop_times.txt [${agencyId}]...`);
-  const stopTimesRaw = parseCSV(await findGtfsFile(zip, "stop_times.txt"));
+  // Millions of rows, and only one trip per route, direction and shape is ever used.
+  const firstTrips = new Map<string, string>();
+  for (const trip of tripsRaw) {
+    const key = `${trip.route_id}|${trip.direction_id}|${trip.shape_id}`;
+    if (routeMap.has(trip.route_id) && !firstTrips.has(key)) firstTrips.set(key, trip.trip_id);
+  }
+  const wanted = new Set(firstTrips.values());
   const stopsByTrip = new Map<string, { seq: number; stopId: string }[]>();
-  for (const st of stopTimesRaw) {
+  for (const st of rowsOf(await findGtfsFile(zip, "stop_times.txt"), "trip_id", wanted)) {
     const tripId = st.trip_id;
     if (!stopsByTrip.has(tripId)) stopsByTrip.set(tripId, []);
     stopsByTrip.get(tripId)!.push({
@@ -598,6 +633,26 @@ async function processAgency(
   return results;
 }
 
+// ── Published copy ─────────────────────────────────────────────────────────────
+
+/** Saves the copy of a city's file that is already online. */
+async function reusePublished(city: CityGTFS) {
+  for (const site of PUBLISHED) {
+    try {
+      const res = await fetchWithRetry(`${site}/${basename(city.output)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const routes = (await res.json()) as RouteData[];
+      if (!Array.isArray(routes) || routes.length === 0) throw new Error("no routes in it");
+      writeFileSync(city.output, JSON.stringify(routes));
+      console.warn(`  Reusing ${routes.length} route directions from ${site}`);
+      return;
+    } catch (err) {
+      console.warn(`  No copy from ${site}: ${err}`);
+    }
+  }
+  throw new Error(`${city.name}: ${city.main} failed and no published copy was found`);
+}
+
 // ── City group processing ──────────────────────────────────────────────────────
 
 async function processGroup(city: CityGTFS, etagStore: ETagStore) {
@@ -649,6 +704,11 @@ async function processGroup(city: CityGTFS, etagStore: ETagStore) {
     } else {
       console.warn(`  ✗ ${source.agencyId} failed: ${result.reason} — skipping`);
     }
+  }
+
+  if (processResults[city.sources.findIndex((s) => s.agencyId === city.main)].status === "rejected") {
+    await reusePublished(city);
+    return;
   }
 
   allRoutes.sort((a, b) => {

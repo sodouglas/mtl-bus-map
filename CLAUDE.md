@@ -24,8 +24,9 @@ A separate prototype page: live 3D TTC vehicles, live STM buses, and the STM met
 
 - `scripts/process-live.ts` — static schedules. Surface routes must use TTC's "Surface Routes and Schedules for BusTime" file: the live feed's trip IDs match it and almost nothing in the file `process-gtfs` uses. Rapid transit comes from "Merged GTFS" and its IDs are prefixed `S`.
 - If an agency's site refuses the download, `process-live` retries, then reuses the files the Worker already serves. STM refuses Cloudflare's builders now and then. Pull request previews are configured under `[previews]` in `wrangler.toml`.
+- `build-live` also runs `process-gtfs`, because the Worker serves the main map too. If STM or TTC fails there, it reuses the published file; other agencies (RTL, STL, exo) are skipped.
 - `shared/poller.ts` — the only code that calls TTC or STM. One instance per agency serves everyone; feeds refresh about every 30 s upstream, so never poll faster, and never call an agency from the browser. STM has a daily request limit too.
-- STM needs `STM_API_KEY`: a secret on the `routely-live` Worker, or an environment variable in dev. Never commit it. Without it `/api/stm/*` answers 501 and the page says live buses aren't available.
+- STM needs `STM_API_KEY`: a secret on the `routely-live` Worker, or an environment variable in dev. Never commit it. Previews keep their own secrets, so they don't have it. Without it `/api/stm/*` answers 501 and the page says live buses aren't available.
 - `workers/live/` — Cloudflare Worker + one Durable Object per agency around the poller. The page finds it through `VITE_LIVE_API` at build time.
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
 - `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` (left panel), `Dock.tsx` (bottom bar) — UI. Views live in the URL hash (`view.ts`).
