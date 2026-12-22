@@ -107,7 +107,7 @@
   margin: 0 0 6px;
   font-family: inherit;
   font-size: 17px;
-  font-weight: 600;
+  font-weight: var(--strong, 600);
   letter-spacing: normal;
   line-height: 1.3;
   color: var(--wm-text);
@@ -158,7 +158,7 @@
   border-radius: var(--control-radius, 10px);
   font-family: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: var(--strong, 600);
   cursor: pointer;
   transition:
     background 0.15s ease,
@@ -173,7 +173,7 @@
 .welcome-modal__footer .welcome-modal__skip {
   padding-inline: 4px;
   background: none;
-  font-weight: 500;
+  font-weight: var(--medium, 500);
   color: var(--wm-text-2);
 }
 

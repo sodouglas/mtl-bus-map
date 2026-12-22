@@ -247,7 +247,7 @@ export class Scene {
         ...beside,
         // Zoomed in, a station also lists what stops outside it, until those stops have room for their own names.
         "text-field": ["step", ["zoom"], plate, 15, ["case", ["==", ["get", "outside"], ""], plate, [...plate, "\n", {}, ["get", "outside"], { "font-scale": 0.8, "text-font": ["literal", ["Geist Regular"]] }]], APART, plate] as never,
-        "text-font": ["Geist Bold"],
+        "text-font": ["Geist SemiBold"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 11, 11, 15, 14],
         "text-line-height": 1.35,
         // Interchanges matter most when there isn't room for every name.
@@ -261,7 +261,7 @@ export class Scene {
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
-        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
+        "text-field": ["get", "name"], "text-font": ["Geist SemiBold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
         "icon-image": `pill-${this.theme}`, "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
       paint: { "text-color": look.onPin },

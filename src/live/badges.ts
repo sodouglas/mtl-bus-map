@@ -3,7 +3,7 @@ import type { StyleImageMetadata } from "maplibre-gl";
 import type { NetworkRoute } from "../../shared/liveTypes";
 
 /** For bus and streetcar numbers: bold and condensed, as on stop poles. Lines keep Geist. TTC's own (Swiss 721) isn't free; this is close. */
-export const NUMBERS = '"Roboto Condensed", Geist, system-ui, sans-serif';
+export const NUMBERS = '"Roboto Condensed", "Geist Variable", system-ui, sans-serif';
 
 /** Canvases don't wait for a font, so this must finish before the first number is drawn. */
 export const numbersReady = () => document.fonts.load(`700 24px ${NUMBERS}`, "0").catch(() => []);
@@ -39,7 +39,7 @@ export function badgeStrip(routes: NetworkRoute[]): ImageData {
   canvas.width = Math.max(1, routes.length * step - 6);
   canvas.height = size;
   const c = canvas.getContext("2d")!;
-  c.font = "700 24px Geist, system-ui, sans-serif";
+  c.font = '700 24px "Geist Variable", system-ui, sans-serif';
   c.textAlign = "center";
   c.textBaseline = "middle";
   routes.forEach((r, i) => {

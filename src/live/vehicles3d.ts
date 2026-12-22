@@ -352,7 +352,7 @@ export class VehicleLayer implements CustomLayerInterface {
     c.strokeStyle = night ? color : "rgb(20 23 28 / 0.75)";
     c.stroke();
     c.fillStyle = night ? color : ink(color);
-    c.font = round ? "700 36px Geist, system-ui, sans-serif" : `700 35px ${NUMBERS}`;
+    c.font = round ? '700 36px "Geist Variable", system-ui, sans-serif' : `700 35px ${NUMBERS}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, x, y + 2);
