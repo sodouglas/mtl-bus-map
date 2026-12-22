@@ -1,11 +1,12 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import type { Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { ink } from "./badges";
 import { CITIES, type City } from "./cities";
 import { along, between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { headed, type Place } from "./stations";
-import { go } from "./view";
+import { goBack, swap } from "./trail";
+import { go, parseView, type View } from "./view";
 
 export interface Me {
   lon: number;
@@ -19,6 +20,8 @@ interface Shared {
   routeById: Map<string, NetworkRoute>;
   byStop: Map<string, Place>;
   failing: boolean;
+  /** The view that Back returns to. Null when the page was opened on this one. */
+  from: string | null;
 }
 
 const minutes = (s: number) => Math.max(0, Math.floor(s / 60));
@@ -48,10 +51,19 @@ function Lines({ ids, routeById, except }: { ids: string[]; routeById: Map<strin
   return routes.length ? <span className="lines">{routes.slice(0, 5).map((r) => <Badge key={r.id} route={r} />)}</span> : null;
 }
 
-function Back({ to, children }: { to: () => void; children: ReactNode }) {
+const KIND: Record<Mode, string> = { subway: "train", streetcar: "streetcar", bus: "bus" };
+
+/** Returns to the view the rider came from, named so they know which. `parent` is for shared links. */
+function Back({ parent, from, routeById, byStop }: Shared & { parent: View }) {
+  const to = from === null ? parent : parseView(from);
+  const route = to.kind === "route" || to.kind === "trip" ? routeById.get(to.route) : undefined;
+  const name =
+    to.kind === "city" ? "City"
+    : to.kind === "stop" ? byStop.get(to.stop)?.name
+    : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${KIND[route.mode]}`);
   return (
-    <button type="button" className="back" onClick={to}>
-      <span aria-hidden>←</span> {children}
+    <button type="button" className="back" onClick={() => goBack(parent)}>
+      <span aria-hidden>←</span> {name ?? "Back"}
     </button>
   );
 }
@@ -77,10 +89,14 @@ export function CityPanel(p: Shared & {
   hidden: Set<Mode>;
   setHidden: (m: Set<Mode>) => void;
   locate: (show?: boolean) => Promise<string | null>;
+  query: string;
+  setQuery: (q: string) => void;
+  /** Frames the whole city again. */
+  showCity: () => void;
   onHelp: () => void;
   ready: boolean;
 }) {
-  const [query, setQuery] = useState("");
+  const { query } = p;
   const [message, setMessage] = useState<string | null>(null);
 
   const counts = useMemo(() => {
@@ -124,7 +140,7 @@ export function CityPanel(p: Shared & {
     <>
       <div className="tabs cities" role="group" aria-label="City">
         {Object.values(CITIES).map((c) => (
-          <button key={c.id} type="button" aria-pressed={c === p.city} onClick={() => go({ kind: "city" }, c)}>{c.name}</button>
+          <button key={c.id} type="button" aria-pressed={c === p.city} onClick={() => (c === p.city ? p.showCity() : go({ kind: "city" }, c))}>{c.name}</button>
         ))}
       </div>
       <h1>{p.city.live ? `${p.city.name}, right now` : `${p.city.name} metro, on schedule`}</h1>
@@ -139,7 +155,7 @@ export function CityPanel(p: Shared & {
           </button>
         ))}
       </div>}
-      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
+      <input type="search" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -212,11 +228,11 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
 
   return (
     <>
-      <Back to={() => go({ kind: "city" })}>City</Back>
+      <Back {...p} parent={{ kind: "city" }} />
       <h1><Badge route={route} /> {route.name}</h1>
       <div className="tabs" role="group" aria-label="Direction">
         {[0, 1].map((d) => (
-          <button key={d} type="button" aria-pressed={p.dir === d} onClick={() => go({ kind: "route", route: route.id, dir: d })}>{label(d)}</button>
+          <button key={d} type="button" aria-pressed={p.dir === d} onClick={() => swap({ kind: "route", route: route.id, dir: d })}>{label(d)}</button>
         ))}
       </div>
       {!p.ready ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : "TTC isn't sending current predictions for this route, so we can't show its vehicles. It may still be running."}</p> : (
@@ -283,7 +299,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
 
   return (
     <>
-      <Back to={() => go({ kind: "city" })}>City</Back>
+      <Back {...p} parent={{ kind: "city" }} />
       <h1>{place.name}</h1>
       <Lines ids={place.routes} routeById={p.routeById} />
       {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : (
@@ -334,9 +350,7 @@ export function TripPanel(p: Shared & {
   const stop = stopId ? p.byStop.get(stopId) : undefined;
   if (!route || (!v && !p.ready)) return <p className="note">Finding your vehicle…</p>;
 
-  const back = p.chosen && stop
-    ? <Back to={() => go({ kind: "stop", stop: stop.id })}>{stop.name}</Back>
-    : <Back to={() => go({ kind: "route", route: route.id, dir: v?.pattern.dir ?? 0 })}>{route.short} {route.name}</Back>;
+  const back = <Back {...p} parent={p.chosen && stop ? { kind: "stop", stop: stop.id } : { kind: "route", route: route.id, dir: v?.pattern.dir ?? 0 }} />;
   if (!v || !stop || !stopId) {
     return (
       <>
@@ -412,7 +426,7 @@ export function TripPanel(p: Shared & {
       <ol className="stops">
         {shown.map((s) => (
           <li key={`${s.id} ${s.i}`}>
-            <button type="button" className="row" aria-current={s.id === stopId && p.chosen ? "true" : undefined} title="Watch it approach this stop" onClick={() => go({ kind: "trip", route: route.id, trip: v.trip, stop: s.id })}>
+            <button type="button" className="row" aria-current={s.id === stopId && p.chosen ? "true" : undefined} title="Watch it approach this stop" onClick={() => swap({ kind: "trip", route: route.id, trip: v.trip, stop: s.id })}>
               <span className="row-main">{name(s.i)}{p.byStop.get(s.id)?.station && <Lines ids={p.byStop.get(s.id)!.routes} routeById={p.routeById} except={route.id} />}</span>
               <span className="row-side">{s.t !== null && due(s.t - p.now)}</span>
             </button>

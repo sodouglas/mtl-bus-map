@@ -9,7 +9,8 @@ import { CityPanel, RoutePanel, StopPanel, TripPanel, type Me } from "./panels";
 import { LocateButton } from "./LocateButton";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces } from "./stations";
-import { go, parseCity, parseView, type View } from "./view";
+import { cameFrom, moved, recall, remember } from "./trail";
+import { go, parseCity, parseView } from "./view";
 
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_LIVES: Live[] = [];
@@ -26,12 +27,7 @@ export function LiveApp() {
 }
 
 function CityApp({ city }: { city: City }) {
-  const [view, setView] = useState<View>(() => parseView(location.hash));
-  useEffect(() => {
-    const read = () => setView(parseView(location.hash));
-    addEventListener("hashchange", read);
-    return () => removeEventListener("hashchange", read);
-  }, []);
+  const [{ view, from }, setAt] = useState(() => ({ view: parseView(location.hash), from: cameFrom() }));
 
   const network = useLoaded(loadNetwork, city);
   const stopFile = useLoaded(loadStops, city);
@@ -41,6 +37,7 @@ function CityApp({ city }: { city: City }) {
   const { list: places, byStop } = useMemo(() => toPlaces((routeById.size && stopFile.value) || [], (id) => routeById.get(id)?.mode === "subway"), [stopFile.value, routeById]);
 
   const [me, setMe] = useState<Me | null>(null);
+  const [query, setQuery] = useState("");
   const [hidden, setHidden] = useState<Set<Mode>>(new Set());
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
@@ -70,6 +67,26 @@ function CityApp({ city }: { city: City }) {
     setScene(s);
     return () => s.destroy();
   }, [city]);
+
+  // Leaving a view, or the page, notes how it looked so that Back can return to it.
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const look = () => {
+      const map = scene?.look();
+      return map ? { ...map, scroll: panel.current?.scrollTop ?? 0 } : null;
+    };
+    const change = () => {
+      moved(look());
+      setAt({ view: parseView(location.hash), from: cameFrom() });
+    };
+    const leave = () => remember(look());
+    addEventListener("hashchange", change);
+    addEventListener("pagehide", leave);
+    return () => {
+      removeEventListener("hashchange", change);
+      removeEventListener("pagehide", leave);
+    };
+  }, [scene]);
 
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setPlaces(places, byStop), [scene, places, byStop]);
@@ -118,10 +135,23 @@ function CityApp({ city }: { city: City }) {
   // Move the camera only when the view changes, not on every data refresh.
   const place = view.kind === "city" ? "city" : view.kind === "route" ? `route ${view.route}` : view.kind === "stop" ? `stop ${view.stop}` : `trip ${view.trip} ${view.stop ?? ""}`;
   const canPlace = view.kind === "city" || (view.kind === "route" ? !!route : view.kind === "stop" ? byStop.has(view.stop) : !!trip);
+  const placed = useRef(false);
+  const scroll = useRef(0);
   useEffect(() => {
     if (!scene || !canPlace) return;
+    const first = !placed.current;
+    placed.current = true;
+    const look = recall();
+    if (look) {
+      scroll.current = look.scroll;
+      return scene.restore(look, first);
+    }
     const [kind, id, chosen] = place.split(" ");
-    if (kind === "city") scene.showCity();
+    // Only the first view frames the whole city. After that, stay where the rider is.
+    if (kind === "city") {
+      if (first) scene.showCity();
+      else scene.letGo();
+    }
     else if (kind === "route") scene.showRoute(routeById.get(id)!);
     else if (kind === "stop") scene.showStop(byStop.get(id)!);
     else scene.setCamera(chosen ? "watch" : "ride");
@@ -153,14 +183,19 @@ function CityApp({ city }: { city: City }) {
 
   // A new view starts at its top, not wherever the last one was scrolled to.
   const page = view.kind === "trip" ? view.trip : view.kind;
-  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would call as a clean-up.
     panel.current?.scrollTo(0, 0);
   }, [page]);
+  // Unless it was left part way down. The list has to have loaded to scroll that far.
+  useEffect(() => {
+    if (!ready || !canPlace) return;
+    if (scroll.current) panel.current?.scrollTo(0, scroll.current);
+    scroll.current = 0;
+  }, [page, ready, canPlace]);
 
   const error = network.error ?? stopFile.error;
-  const shared = { city, now, me, routeById, byStop, failing: feeds.failing };
+  const shared = { city, from, now, me, routeById, byStop, failing: feeds.failing };
 
   return (
     <div className="live">
@@ -171,7 +206,7 @@ function CityApp({ city }: { city: City }) {
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} trains={[...lives.values()].flat().filter((v) => v.started).length} hidden={hidden} setHidden={setHidden} locate={locate} ready={ready} onHelp={() => setIntro(true)} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} trains={[...lives.values()].flat().filter((v) => v.started).length} hidden={hidden} setHidden={setHidden} query={query} setQuery={setQuery} showCity={() => scene?.showCity()} locate={locate} ready={ready} onHelp={() => setIntro(true)} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} gaps={gaps} ready={ready} asOf={feedTime} />
         ) : view.kind === "stop" ? (

@@ -27,6 +27,7 @@ A separate prototype page: live 3D TTC vehicles, and the STM metro run from its 
 - `workers/live/` — Cloudflare Worker + a single Durable Object around the poller. The page finds it through `VITE_LIVE_API` at build time.
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
 - `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` — UI. Views live in the URL hash (`view.ts`).
+- `src/live/trail.ts` — Back. Each history entry remembers how its view looked (map position, following, scroll). Links use `go`; changes within a view (direction, stop on a trip) use `swap`, which adds no Back step. Returning to the city must never re-centre the map.
 - `src/live/stations.ts` — merges a station's platforms into one `Place`. Trips use platform ids, so match through `platforms`, never the place's own id. `badges.ts` draws the line badges in map labels.
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
