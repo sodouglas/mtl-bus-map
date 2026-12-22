@@ -20,6 +20,8 @@ const FEEDS: Record<FeedName, { url: string; every: number }> = {
 
 const MIN_SPACING = 20;
 const MAX_BACKOFF = 600;
+/** First retry after an empty feed. Doubles each time, up to the usual interval. */
+const EMPTY_RETRY = 5;
 /** Past this age, showing nothing is more honest than showing old positions. */
 const MAX_AGE = 300;
 
@@ -27,10 +29,11 @@ interface FeedState<T> {
   data: Snapshot<T> | null;
   nextAt: number;
   failures: number;
+  empties: number;
   pending: Promise<void> | null;
 }
 
-const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, pending: null });
+const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, empties: 0, pending: null });
 
 function decodeVehicles(bytes: Uint8Array): Snapshot<VehicleRow> {
   const feed = FeedMessage.decode(bytes);
@@ -97,8 +100,17 @@ export class TtcPoller {
     try {
       const res = await this.get(url, { signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      state.data = decode(new Uint8Array(await res.arrayBuffer()));
+      const fresh = decode(new Uint8Array(await res.arrayBuffer()));
       state.failures = 0;
+      if (!fresh.rows.length) {
+        // TTC now and then sends a valid feed with nothing in it. Believe that only
+        // once the last good data is about to be too old to show, as when service has ended.
+        if (!state.data?.rows.length || this.now() - state.data.t > MAX_AGE - 2 * every) state.data = fresh;
+        state.nextAt = this.now() + Math.min(every, EMPTY_RETRY * 2 ** state.empties++);
+        return;
+      }
+      state.empties = 0;
+      state.data = fresh;
       // Aim just after TTC's next expected update, not a full interval after ours.
       state.nextAt = Math.max(this.now() + Math.min(MIN_SPACING, every), state.data.t + every + 2);
     } catch (e) {

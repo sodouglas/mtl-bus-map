@@ -78,7 +78,7 @@ export function useFeeds(paths: string): Feeds {
         if (abort.signal.aborted) return;
         setFeeds((f) => ({ data: { ...f.data, [path]: snap }, failing: false }));
         // Ask again just after the next update is due.
-        wait = Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000));
+        wait = snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
       } catch {
         if (abort.signal.aborted) return;
         setFeeds((f) => ({ ...f, failing: true }));

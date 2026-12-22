@@ -59,3 +59,34 @@ test("unknown paths are 404 and never reach TTC", async () => {
   assert.equal((await respond(poller, "/route/../x")).status, 404);
   assert.equal(poller.calls, 0);
 });
+
+test("one empty feed doesn't wipe the map, but a lasting one is believed", async () => {
+  const none = (now: number) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({ header: { gtfsRealtimeVersion: "2.0", timestamp: now }, entity: [] })).finish());
+  let empty = false;
+  const { clock, poller } = setup((now) => new Response(empty ? none(now) : feed(now)));
+  const rows = async () => {
+    await respond(poller, "/vehicles");
+    await new Promise((r) => setImmediate(r));
+    return JSON.parse((await respond(poller, "/vehicles")).body).rows.length;
+  };
+  assert.equal(await rows(), 1);
+
+  empty = true;
+  clock.now += 35;
+  assert.equal(await rows(), 1);
+  const calls = poller.calls;
+  empty = false;
+  clock.now += 6;
+  assert.equal(await rows(), 1);
+  assert.equal(poller.calls, calls + 1, "retries soon after an empty feed");
+
+  empty = true;
+  const before = poller.calls;
+  let last = 1;
+  for (let s = 0; s < 600; s += 5) {
+    clock.now += 5;
+    last = await rows();
+  }
+  assert.equal(last, 0);
+  assert.ok(poller.calls - before <= 24, `stays polite: ${poller.calls - before}`);
+});
