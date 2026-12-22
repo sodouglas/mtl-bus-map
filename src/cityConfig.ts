@@ -11,6 +11,13 @@ export interface CityConfig {
 
 export type RouteMode = "metro" | "streetcar" | "bus" | "train";
 
+export const MODE_LABELS: Record<RouteMode, string> = {
+  metro: "Metro",
+  streetcar: "Streetcar",
+  bus: "Bus",
+  train: "Train",
+};
+
 export const CITIES: Record<string, CityConfig> = {
   stm: {
     id: "stm",

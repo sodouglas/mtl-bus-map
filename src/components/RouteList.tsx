@@ -1,15 +1,8 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import type { RouteData } from "../types";
-import type { RouteMode } from "../cityConfig";
+import { MODE_LABELS, type RouteMode } from "../cityConfig";
 import { RouteItem } from "./RouteItem";
-
-const TAB_LABELS: Record<RouteMode, string> = {
-  metro: "Metro",
-  streetcar: "Streetcar",
-  bus: "Bus",
-  train: "Train",
-};
 
 interface Props {
   routes: RouteData[];
@@ -73,7 +66,7 @@ export function RouteList({
               className={`tab${activeTab === mode ? " tab--active" : ""}`}
               onClick={() => { setActiveTab(mode); setQuery(""); }}
             >
-              {TAB_LABELS[mode]}
+              {MODE_LABELS[mode]}
             </button>
           ))}
         </div>
