@@ -3,6 +3,7 @@ import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
+import { ink } from "./badges";
 
 const EARTH = 40075016.686;
 const mercX = (lon: number) => (180 + lon) / 360;
@@ -23,34 +24,79 @@ export interface Car {
   color: string;
 }
 
+/** Light ahead of a train, or the glow it leaves behind. */
+export interface Glow {
+  lon: number;
+  lat: number;
+  bearing: number;
+  length: number;
+  width: number;
+  color: string;
+}
+
+/** The line's number, floating at the front of a vehicle. */
+export interface Bullet {
+  lon: number;
+  lat: number;
+  height: number;
+  text: string;
+  color: string;
+  size: number;
+}
+
 const MAX_CARS = 6000;
+const MAX_GLOWS = 1200;
+const MAX_BULLETS = 900;
 
 /** One car, 1×1×1, facing +y. Vertex colours are tinted by each vehicle's colour. */
 function carGeometry(): THREE.BufferGeometry {
-  const part = (w: number, l: number, h: number, x: number, y: number, z: number, shade: number) => {
-    const g = new THREE.BoxGeometry(w, l, h).toNonIndexed();
-    g.translate(x, y, z);
-    const n = g.getAttribute("position").count;
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n * 3).fill(shade), 3));
-    return g;
+  const shaded = (g: THREE.BufferGeometry, shade: number) => {
+    const flat = g.index ? g.toNonIndexed() : g;
+    flat.deleteAttribute("uv");
+    flat.setAttribute("color", new THREE.BufferAttribute(new Float32Array(flat.getAttribute("position").count * 3).fill(shade), 3));
+    return flat;
   };
+  const box = (w: number, l: number, h: number, z: number, shade: number) => shaded(new THREE.BoxGeometry(w, l, h).translate(0, 0, z), shade);
+  // A tunnel-shaped cross-section, so trains read as smooth tubes rather than bricks.
+  const face = new THREE.Shape();
+  face.moveTo(-0.5, 0.08);
+  face.lineTo(-0.5, 0.62);
+  face.bezierCurveTo(-0.5, 0.9, -0.34, 1, 0, 1);
+  face.bezierCurveTo(0.34, 1, 0.5, 0.9, 0.5, 0.62);
+  face.lineTo(0.5, 0.08);
+  const body = new THREE.ExtrudeGeometry(face, { depth: 0.985, bevelEnabled: false, curveSegments: 5 });
+  body.rotateX(Math.PI / 2).translate(0, 0.4925, 0);
   return mergeGeometries([
-    part(1, 0.97, 0.86, 0, 0, 0.5, 1),
-    part(1.03, 0.9, 0.3, 0, 0, 0.62, 0.16), // side windows
-    part(0.8, 0.985, 0.34, 0, 0, 0.6, 0.1), // windscreens
-    part(0.94, 0.95, 0.06, 0, 0, 0.95, 1.5), // light roof, so it reads from above
-    part(0.5, 0.5, 0.08, 0, 0, 1, 1.15), // roof unit
+    shaded(body, 1),
+    box(1.02, 0.86, 0.2, 0.52, 0.2), // side windows
+    box(0.72, 0.99, 0.26, 0.56, 0.14), // windscreens
+    box(0.9, 1, 0.5, 0.36, 0.3), // the dark gangway that shows between cars
   ])!;
 }
+
+/** Light on the track: 1×1, its bright end at the origin, fading out along +y. */
+function glowGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.62, 1, 0, -0.62, 1, 0], 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute([1, 1, 1, 0.85, 1, 1, 1, 0.85, 1, 1, 1, 0, 1, 1, 1, 0], 4));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
+
+/** Every badge drawn so far, in one texture of 16 × 16 cells. */
+const CELLS = 16;
+const CELL = 64;
 
 export class VehicleLayer implements CustomLayerInterface {
   readonly id = "vehicles-3d";
   readonly type = "custom" as const;
   readonly renderingMode = "3d" as const;
 
-  /** Called before each frame to refill `cars` and `trail`. */
+  /** Called before each frame to refill everything below. */
   onFrame: () => void = () => undefined;
   cars: Car[] = [];
+  glows: Glow[] = [];
+  bullets: Bullet[] = [];
   trail: { from: number; to: number } | null = null;
 
   private renderer: THREE.WebGLRenderer | null = null;
@@ -58,6 +104,10 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.Camera();
   private readonly mesh: THREE.InstancedMesh;
+  private readonly glow: THREE.InstancedMesh;
+  private readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly atlas = document.createElement("canvas");
+  private readonly cells = new Map<string, number>();
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private ribbonShape: ShapePoint[] | null = null;
   private readonly model: THREE.Matrix4;
@@ -81,6 +131,41 @@ export class VehicleLayer implements CustomLayerInterface {
     this.mesh.frustumCulled = false;
     this.mesh.setColorAt(0, this.tint.set("#ffffff"));
     this.scene.add(this.mesh);
+
+    this.glow = new THREE.InstancedMesh(glowGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }), MAX_GLOWS);
+    this.glow.frustumCulled = false;
+    this.glow.setColorAt(0, this.tint.set("#ffffff"));
+    this.scene.add(this.glow);
+
+    this.atlas.width = this.atlas.height = CELLS * CELL;
+    const texture = new THREE.CanvasTexture(this.atlas);
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const spots = new THREE.BufferGeometry();
+    spots.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 3), 3));
+    spots.setAttribute("look", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 2), 2));
+    this.points = new THREE.Points(
+      spots,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        uniforms: { atlas: { value: texture } },
+        vertexShader: `
+          attribute vec2 look; varying float cell;
+          void main() { cell = look.x; gl_PointSize = look.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform sampler2D atlas; varying float cell;
+          void main() {
+            vec2 at = vec2(mod(cell, ${CELLS}.0), floor(cell / ${CELLS}.0));
+            gl_FragColor = texture2D(atlas, (at + gl_PointCoord) / ${CELLS}.0);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 2;
+    this.scene.add(this.points);
 
     this.ribbon = new THREE.Mesh(
       new THREE.BufferGeometry(),
@@ -152,6 +237,32 @@ export class VehicleLayer implements CustomLayerInterface {
     this.ribbon.geometry = g;
   }
 
+  /** Where a badge is in the texture, drawing it the first time it's needed. */
+  private cell(text: string, color: string): number {
+    const key = `${text} ${color}`;
+    const known = this.cells.get(key);
+    if (known !== undefined) return known;
+    const i = this.cells.size % (CELLS * CELLS);
+    const c = this.atlas.getContext("2d")!;
+    const x = ((i % CELLS) + 0.5) * CELL;
+    const y = (Math.floor(i / CELLS) + 0.5) * CELL;
+    c.beginPath();
+    c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
+    c.fillStyle = color;
+    c.fill();
+    c.lineWidth = 4;
+    c.strokeStyle = "rgb(20 23 28 / 0.75)";
+    c.stroke();
+    c.fillStyle = ink(color);
+    c.font = `700 ${text.length > 2 ? 25 : 36}px Figtree, system-ui, sans-serif`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(text, x, y + 2);
+    this.cells.set(key, i);
+    (this.points.material.uniforms.atlas.value as THREE.Texture).needsUpdate = true;
+    return i;
+  }
+
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.map) return;
     this.onFrame();
@@ -170,6 +281,33 @@ export class VehicleLayer implements CustomLayerInterface {
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+
+    const g = Math.min(this.glows.length, MAX_GLOWS);
+    for (let i = 0; i < g; i++) {
+      const c = this.glows[i];
+      const [x, y] = this.local(c.lon, c.lat);
+      this.dummy.position.set(x, y, 0.5);
+      this.dummy.rotation.z = (-c.bearing * Math.PI) / 180;
+      this.dummy.scale.set(c.width, c.length, 1);
+      this.dummy.updateMatrix();
+      this.glow.setMatrixAt(i, this.dummy.matrix);
+      this.glow.setColorAt(i, this.tint.set(c.color));
+    }
+    this.glow.count = g;
+    this.glow.instanceMatrix.needsUpdate = true;
+    if (this.glow.instanceColor) this.glow.instanceColor.needsUpdate = true;
+
+    const position = this.points.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const look = this.points.geometry.getAttribute("look") as THREE.BufferAttribute;
+    const b = Math.min(this.bullets.length, MAX_BULLETS);
+    for (let i = 0; i < b; i++) {
+      const c = this.bullets[i];
+      const [x, y] = this.local(c.lon, c.lat);
+      position.setXYZ(i, x, y, c.height);
+      look.setXY(i, this.cell(c.text, c.color), c.size * this.map.getPixelRatio());
+    }
+    this.points.geometry.setDrawRange(0, b);
+    position.needsUpdate = look.needsUpdate = true;
 
     const u = this.ribbon.material.uniforms;
     if (this.trail) {

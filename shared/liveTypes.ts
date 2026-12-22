@@ -61,6 +61,12 @@ export type Prediction = [number, number];
 /** [trip id, route id, vehicle id, predictions] */
 export type TripRow = [string, string, string, Prediction[]];
 
+/**
+ * [kind, text, route ids, stop ids, start, end]. "closed" and "detour" are happening now,
+ * "change" is planned, and "access" is a broken lift or escalator. Times are unix, end 0 is open.
+ */
+export type AlertRow = ["closed" | "detour" | "change" | "access", string, string[], string[], number, number];
+
 /** `t` is when the agency generated the data (unix seconds), not when we fetched it. */
 export interface Snapshot<T> {
   t: number;

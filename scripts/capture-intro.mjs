@@ -147,6 +147,8 @@ async function sheetCrop(page, selector, mapHeight) {
 async function liveShots(page, variant) {
   const mobile = variant === "mobile";
   const whole = { x: 0, y: 0, width: 960, height: 720 };
+  // Phones: the map between the top bar and the bottom one.
+  const clear = { x: 0, y: 64, width: 390, height: 292.5 };
   const home = page.url();
   const open = async (hash, ms) => {
     await page.goto(`${home}#/${hash}`);
@@ -156,12 +158,7 @@ async function liveShots(page, variant) {
   // 1. The whole city.
   await page.waitForSelector(".modes b", { timeout: 30000 });
   await rest(page, 16000);
-  if (mobile) {
-    // Downtown starts behind the sheet: pull it up into view.
-    await slide(page, { x: 195, y: 330 }, { x: 195, y: 420 }, { x: 195, y: 345 });
-    await rest(page, 8000);
-  }
-  await save(page, "live-city", variant, mobile ? await sheetCrop(page, null, 185) : whole);
+  await save(page, "live-city", variant, mobile ? clear : whole);
 
   // 2. One vehicle on its way to a stop.
   let found = false;
@@ -170,7 +167,7 @@ async function liveShots(page, variant) {
       await page.context().setGeolocation({ latitude: t.lat + 0.0012, longitude: t.lon + 0.0006 });
       await open(`trip/${t.route}/${t.trip}/${t.stop}`, 4000);
       // Skip vehicles that are on a detour or otherwise placed without GPS.
-      if (!(await page.locator(".panel .fresh").innerText()).includes("GPS from")) continue;
+      if (!(await page.locator(".panel .facts").innerText()).includes("GPS,")) continue;
       await page.getByRole("button", { name: "Tell me when to leave" }).click();
       await rest(page);
       found = true;
@@ -180,7 +177,7 @@ async function liveShots(page, variant) {
   }
   if (!found) throw new Error("No suitable trip in the feed right now; try again later.");
   if (mobile) {
-    const crop = await sheetCrop(page, ".hero-time", 160);
+    const crop = await sheetCrop(page, ".hero-time", 200);
     const tag = await page.locator(".tag").boundingBox();
     const at = { x: tag.x + tag.width / 2, y: tag.y + tag.height };
     await slide(page, { x: 195, y: 250 }, at, { x: 195, y: crop.y + 70 });
@@ -203,12 +200,11 @@ async function liveShots(page, variant) {
     if (!best || score > best.score) best = { hash, score };
   }
   await open(`route/${best.hash}`);
-  // Zoom in on the bunched vehicles. The keyboard zooms about the middle of the
-  // unobstructed map, so bring the spot there first.
+  // Zoom in on the bunched vehicles, about wherever they were brought to.
   const area = mobile
-    ? { x: 0, y: 70, width: 390, height: 360 }
+    ? { x: 0, y: 70, width: 390, height: 325 }
     : { x: 400, y: 60, width: 540, height: 600 };
-  const middle = mobile ? { x: 195, y: 246 } : { x: 670, y: 360 };
+  const middle = mobile ? { x: 195, y: 210 } : { x: 670, y: 360 };
   const start = mobile ? { x: 100, y: 150 } : { x: 700, y: 150 };
   const centre = async (to) => {
     const spot = await findPurple(page, area);
@@ -216,13 +212,13 @@ async function liveShots(page, variant) {
   };
   for (let zoom = 0; zoom < 2; zoom++) {
     await centre(middle);
-    await page.locator("canvas.maplibregl-canvas").focus();
-    await page.keyboard.press("Equal");
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.wheel(0, -400);
     await rest(page, 5000);
   }
-  await centre(mobile ? { x: 195, y: (await sheetCrop(page, ".summary", 0)).y - 80 } : middle);
+  await centre(middle);
   await rest(page, 8000);
-  await save(page, "live-route", variant, mobile ? await sheetCrop(page, ".summary", 165) : whole);
+  await save(page, "live-route", variant, mobile ? clear : whole);
 }
 
 /** Waits for map tiles and animations to finish. */

@@ -7,6 +7,8 @@ import { scheduledLives } from "./schedule";
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/$/, "");
 const FILES = `${import.meta.env.BASE_URL}live`;
 
+export const ALERTS = "/alerts";
+
 const cache = new Map<string, Promise<unknown>>();
 function file<T>(path: string): Promise<T> {
   let p = cache.get(path) as Promise<T> | undefined;
@@ -76,12 +78,13 @@ export function useFeeds(paths: string): Feeds {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const snap = (await res.json()) as Snapshot<unknown>;
         if (abort.signal.aborted) return;
-        setFeeds((f) => ({ data: { ...f.data, [path]: snap }, failing: false }));
+        setFeeds((f) => ({ data: { ...f.data, [path]: snap }, failing: path === ALERTS ? f.failing : false }));
         // Ask again just after the next update is due.
-        wait = snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
+        wait = path === ALERTS ? 60 : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
       } catch {
         if (abort.signal.aborted) return;
-        setFeeds((f) => ({ ...f, failing: true }));
+        // Alerts are an extra. Without them the map is still live.
+        if (path !== ALERTS) setFeeds((f) => ({ ...f, failing: true }));
       }
       const id = setTimeout(() => {
         timers.delete(id);

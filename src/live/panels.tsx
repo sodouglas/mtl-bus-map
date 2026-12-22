@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import type { Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
+import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { ink } from "./badges";
-import { CITIES, type City } from "./cities";
-import { along, between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
+import type { City } from "./cities";
+import { detailsOf, trainSize, type Neighbour } from "./details";
+import { between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { headed, type Place } from "./stations";
 import { goBack, swap } from "./trail";
@@ -13,13 +14,16 @@ export interface Me {
   lat: number;
 }
 
+/** Resolves to a message for the rider, or null when all is well. */
+export type Locate = (then?: "show" | "nearest") => Promise<string | null>;
+
 interface Shared {
   city: City;
   now: number;
   me: Me | null;
   routeById: Map<string, NetworkRoute>;
   byStop: Map<string, Place>;
-  failing: boolean;
+  alerts: AlertRow[];
   /** The view that Back returns to. Null when the page was opened on this one. */
   from: string | null;
 }
@@ -28,6 +32,9 @@ const minutes = (s: number) => Math.max(0, Math.floor(s / 60));
 const due = (s: number) => (s < 45 ? "now" : `${Math.max(1, minutes(s))} min`);
 /** Streets aren't straight lines: 1.3 is a common detour factor, 1.25 m/s an easy pace. */
 const walkSeconds = (m: number) => (m * 1.3) / 1.25;
+
+const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
+const clock = (t: number) => clockTime.format(t * 1000);
 
 const compass = (head: string) => /^(North|South|East|West)\b/.exec(head)?.[1] ?? null;
 
@@ -63,21 +70,48 @@ function Back({ parent, from, routeById, byStop }: Shared & { parent: View }) {
     : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${KIND[route.mode]}`);
   return (
     <button type="button" className="back" onClick={() => goBack(parent)}>
-      <span aria-hidden>←</span> {name ?? "Back"}
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 5-7 7 7 7" /></svg>
+      <span>{name ?? "Back"}</span>
     </button>
   );
 }
 
-function Fresh({ city, asOf, now, failing }: { city: City; asOf: number | undefined; now: number; failing: boolean }) {
-  if (!city.live) return <p className="fresh">Scheduled times, not live. {city.agency} doesn't publish where its metro trains are, so delays and closures won't show here.</p>;
-  if (!asOf) return <p className="fresh">{failing ? "Can't reach the live feed. Retrying." : "Connecting to the live feed…"}</p>;
-  const age = Math.max(0, Math.round(now - asOf));
+const URGENT = (a: AlertRow) => a[0] === "closed" || a[0] === "detour";
+
+/** Service alerts, worst first. Closed to one line until asked for, unless there is only one. */
+function Alerts({ list, routeById, now, showLines = false }: { list: AlertRow[]; routeById: Map<string, NetworkRoute>; now: number; showLines?: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!list.length) return null;
+  const order: AlertRow[0][] = ["closed", "detour", "access", "change"];
+  const sorted = [...list].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  const routes = [...new Set(sorted.flatMap((a) => a[2]))].flatMap((id) => routeById.get(id) ?? []);
+  const single = sorted.length === 1;
   return (
-    <p className={`fresh${failing || age > 120 ? " fresh--old" : ""}`}>
-      <i aria-hidden /> {failing ? "Live feed interrupted. " : ""}TTC data from {age < 90 ? `${age} s` : `${minutes(age)} min`} ago
-    </p>
+    <section className={`alerts${sorted.some((a) => a[0] === "closed") ? " alerts--closed" : ""}`}>
+      {!single && (
+        <button type="button" className="row" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="row-main"><i aria-hidden />{sorted.length} service alerts</span>
+          {showLines && !open && <span className="lines">{routes.slice(0, 4).map((r) => <Badge key={r.id} route={r} />)}</span>}
+          <Chevron open={open} />
+        </button>
+      )}
+      {(single || open) && (
+        <ul>
+          {sorted.map(([kind, text, , , start]) => (
+            <li key={text + start} className={`alert alert--${kind}`}>
+              {single && <i aria-hidden />}
+              <span>{text}{URGENT([kind, "", [], [], 0, 0]) && now - start < 86400 && <small>Since {clock(start)}</small>}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
+
+const Chevron = ({ open }: { open: boolean }) => (
+  <svg className={`chevron${open ? " chevron--open" : ""}`} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 9 6 6 6-6" /></svg>
+);
 
 const MODES: [Mode, string][] = [["subway", "Trains"], ["streetcar", "Streetcars"], ["bus", "Buses"]];
 
@@ -85,25 +119,24 @@ export function CityPanel(p: Shared & {
   routes: NetworkRoute[];
   places: Place[];
   vehicles: Snapshot<VehicleRow> | undefined;
-  trains: number;
+  lives: Map<string, Live[]>;
   hidden: Set<Mode>;
   setHidden: (m: Set<Mode>) => void;
-  locate: (show?: boolean) => Promise<string | null>;
+  locate: Locate;
   query: string;
   setQuery: (q: string) => void;
-  /** Frames the whole city again. */
-  showCity: () => void;
-  onHelp: () => void;
   ready: boolean;
 }) {
   const { query } = p;
   const [message, setMessage] = useState<string | null>(null);
 
+  const onLine = (id: string) => p.lives.get(id)?.filter((v) => v.started).length ?? 0;
+  const trains = [...p.lives.keys()].reduce((n, id) => n + onLine(id), 0);
   const counts = useMemo(() => {
-    const c: Record<Mode, number> = { subway: p.trains, streetcar: 0, bus: 0 };
+    const c: Record<Mode, number> = { subway: trains, streetcar: 0, bus: 0 };
     for (const r of p.vehicles?.rows ?? []) c[p.routeById.get(r[1])?.mode ?? "bus"]++;
     return c;
-  }, [p.vehicles, p.trains, p.routeById]);
+  }, [p.vehicles, trains, p.routeById]);
 
   const found = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -134,28 +167,15 @@ export function CityPanel(p: Shared & {
       </button>
     </li>
   );
+  const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length);
+  const closed = new Set(urgent.flatMap((a) => (a[0] === "closed" ? a[2] : [])));
   const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short) && !(p.city.live && r.id === "S5"));
 
   return (
     <>
-      <div className="tabs cities" role="group" aria-label="City">
-        {Object.values(CITIES).map((c) => (
-          <button key={c.id} type="button" aria-pressed={c === p.city} onClick={() => (c === p.city ? p.showCity() : go({ kind: "city" }, c))}>{c.name}</button>
-        ))}
-      </div>
-      <h1>{p.city.live ? `${p.city.name}, right now` : `${p.city.name} metro, on schedule`}</h1>
-      {!p.city.live && (
-        <p className="lead">{p.trains ? <><b>{p.trains} trains</b> should be running right now.</> : p.ready ? "No trains are scheduled right now." : "Loading the timetable…"}</p>
-      )}
-      {p.city.live && <div className="modes" role="group" aria-label="Show or hide">
-        {MODES.map(([m, label]) => (
-          <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
-            <i style={{ background: MODE_COLOR[m] }} aria-hidden />
-            <b>{p.vehicles ? counts[m].toLocaleString("en-CA") : "–"}</b> {label}
-          </button>
-        ))}
-      </div>}
-      <input type="search" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
+      <h1 className="count">{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? "No trains are running right now" : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
+      {!p.city.live && <p className="note">From the {p.city.agency} timetable. It doesn't publish where its metro trains are, so delays and closures won't show here.</p>}
+      <input type="search" className="keep" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -176,15 +196,17 @@ export function CityPanel(p: Shared & {
               <h2>{p.city.live ? "Closest stops" : "Closest stations"}</h2>
               <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
             </>
-          ) : <button type="button" className="primary" onClick={() => void p.locate(true).then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>}
+          ) : <button type="button" className="quiet" onClick={() => void p.locate("show").then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>}
           {message && <p className="note" role="status">{message}</p>}
-          <h2>Lines</h2>
+          <Alerts list={urgent} routeById={p.routeById} now={p.now} showLines />
+          <h2>Lines<span>Trains</span></h2>
           <ul className="list">
             {day.filter((r) => r.mode === "subway").map((r) => (
               <li key={r.id}>
                 <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                   <Badge route={r} />
-                  <span className="row-main">{r.name.replace(/^Line \d+ /, "")}</span>
+                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) && <small className="closed">Part of the line is closed</small>}</span>
+                  <span className="row-side">{p.ready && onLine(r.id)}</span>
                 </button>
               </li>
             ))}
@@ -203,13 +225,19 @@ export function CityPanel(p: Shared & {
           )}
         </>
       )}
-      <Fresh city={p.city} asOf={p.vehicles?.t} now={p.now} failing={p.failing} />
-      {p.city.live && <button type="button" className="link" onClick={p.onHelp}>How this works</button>}
+      {p.city.live && <div className="modes" role="group" aria-label="Show on the map">
+        {MODES.map(([m, label]) => (
+          <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
+            <i style={{ background: MODE_COLOR[m] }} aria-hidden />
+            {label} <b>{p.vehicles ? counts[m].toLocaleString("en-CA") : "–"}</b>
+          </button>
+        ))}
+      </div>}
     </>
   );
 }
 
-export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number; lives: Live[]; all: Live[]; gaps: Gap[]; ready: boolean; asOf: number | undefined }) {
+export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number; lives: Live[]; all: Live[]; gaps: Gap[]; ready: boolean }) {
   const { route } = p;
   if (!route) return <p className="note">Loading route…</p>;
 
@@ -229,12 +257,13 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
   return (
     <>
       <Back {...p} parent={{ kind: "city" }} />
-      <h1><Badge route={route} /> {route.name}</h1>
+      <h1><Badge route={route} /> {route.name.replace(/^Line \d+ /, "")}</h1>
       <div className="tabs" role="group" aria-label="Direction">
         {[0, 1].map((d) => (
           <button key={d} type="button" aria-pressed={p.dir === d} onClick={() => swap({ kind: "route", route: route.id, dir: d })}>{label(d)}</button>
         ))}
       </div>
+      <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
       {!p.ready ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : "TTC isn't sending current predictions for this route, so we can't show its vehicles. It may still be running."}</p> : (
         <>
           {timed && <p className="summary">
@@ -267,12 +296,11 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
           {waiting > 0 && <p className="note">{p.city.live ? `${waiting} more waiting to leave the first stop.` : `${waiting} more leave in the next 45 min.`}</p>}
         </>
       )}
-      <Fresh city={p.city} asOf={p.asOf} now={p.now} failing={p.failing} />
     </>
   );
 }
 
-export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, Live[]>; ready: boolean; locate: (show?: boolean) => Promise<string | null>; asOf: number | undefined }) {
+export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, Live[]>; ready: boolean; locate: Locate }) {
   const [message, setMessage] = useState<string | null>(null);
   const { place } = p;
   if (!place) return <p className="note">Loading stop…</p>;
@@ -305,6 +333,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
       {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : (
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
+      <Alerts list={p.alerts.filter((a) => a[3].some((id) => place.platforms.includes(id)) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
       {!p.ready ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">{p.city.live ? "Nothing is predicted here in the live feed right now." : "No trains are scheduled here in the next 45 minutes."}</p> : (
         <ul className="list arrivals">
           {sorted.map((g) => {
@@ -324,16 +353,17 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
           })}
         </ul>
       )}
-      <Fresh city={p.city} asOf={p.asOf} now={p.now} failing={p.failing} />
     </>
   );
 }
 
-const SHOWN = 6;
+const SHOWN = 5;
 
 export function TripPanel(p: Shared & {
   route: NetworkRoute | null;
   trip: Live | null;
+  /** Its GPS report, which can exist when there are no predictions. */
+  row: VehicleRow | null;
   lives: Live[];
   stopId: string | null;
   /** The rider picked this stop, rather than just this vehicle. */
@@ -342,7 +372,7 @@ export function TripPanel(p: Shared & {
   camera: Camera;
   setCamera: (c: Camera) => void;
   showLine: () => void;
-  locate: (show?: boolean) => Promise<string | null>;
+  locate: Locate;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -351,8 +381,20 @@ export function TripPanel(p: Shared & {
   if (!route || (!v && !p.ready)) return <p className="note">Finding your vehicle…</p>;
 
   const back = <Back {...p} parent={p.chosen && stop ? { kind: "stop", stop: stop.id } : { kind: "route", route: route.id, dir: v?.pattern.dir ?? 0 }} />;
+  const kind = KIND[route.mode];
   if (!v || !stop || !stopId) {
-    return (
+    return p.row ? (
+      <>
+        {back}
+        <h1><Badge route={route} /> {route.name}</h1>
+        <p className="note">TTC isn't predicting this {kind}'s stops right now, so where it goes next isn't known. It may be on a detour.</p>
+        <dl className="facts">
+          <div><dt>Vehicle</dt><dd>{p.row[0]}</dd></div>
+          <div><dt>GPS</dt><dd>{Math.max(0, Math.round(p.now - p.row[6]))} s ago</dd></div>
+        </dl>
+        <button type="button" className="quiet" onClick={() => go({ kind: "route", route: route.id, dir: 0 })}>See the rest of the {route.short}</button>
+      </>
+    ) : (
       <>
         {back}
         <h1>This trip has ended</h1>
@@ -370,30 +412,35 @@ export function TripPanel(p: Shared & {
   const spare = walk !== null && wait !== null ? wait - walk : null;
 
   const name = (i: number) => p.byStop.get(v.pattern.stops[i])?.name ?? "";
+  const last = v.pattern.stops.length - 1;
   const { next, progress, left } = between(v, at);
   const nextTime = timeAt(v, v.pattern.stops[next], p.now);
-  const ahead = v.pattern.stops.map((id, i) => ({ id, i, t: timeAt(v, id, p.now) })).slice(v.started ? next : 0);
+  const upcoming = v.pattern.stops.map((id, i) => ({ id, i, t: timeAt(v, id, p.now) })).slice(v.started ? next : 0);
   // Never hide a single stop behind a button that takes the same room.
-  const more = ahead.length > SHOWN + 1 ? ahead.length - SHOWN : 0;
-  const shown = all || !more ? ahead : ahead.slice(0, SHOWN);
-  const onMap = Number.isFinite(along(v.shape, at).lon);
+  const more = upcoming.length > SHOWN + 1 ? upcoming.length - SHOWN : 0;
+  const shown = all || !more ? upcoming : upcoming.slice(0, SHOWN);
   const following = p.camera === "ride";
+  const here = v.started && left < 40;
+  const d = detailsOf(v, p.lives, p.now);
+  const train = route.mode === "subway" ? trainSize(p.city, route.id) : null;
 
-  const state = !v.started
-    ? <><b>Waiting</b> to leave {name(0)}</>
-    : left < 40
-    ? <><b>At {name(next)}</b></>
-    : <><b>Next {name(next)}</b> · {formatDistance(left)}{nextTime !== null && ` · ${nextTime - p.now < 60 ? "under 1 min" : due(nextTime - p.now)}`}</>;
+  const neighbour = (label: string, n: Neighbour | null) => n && (
+    <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: n.live.trip, stop: null })}>
+      <span className="row-main">{label}<small>to {headed(n.live)}</small></span>
+      <span className="row-side">{n.apart < 60 ? "under 1 min" : `${Math.round(n.apart / 60)} min`}</span>
+      <Chevron open={false} />
+    </button>
+  );
 
   return (
-    <div style={{ "--c": route.color } as React.CSSProperties}>
+    <>
       {back}
       <h1><Badge route={route} /> to {headed(v)}</h1>
 
       {p.chosen && (
         <section className="hero">
-          <p className="hero-time">{wait === null ? "Passed" : due(wait)}</p>
-          <p className="hero-where">{wait === null ? `It has gone by ${stop.name}.` : toStop > 40 ? `to ${stop.name}, ${formatDistance(toStop)} away` : `Arriving at ${stop.name}`}</p>
+          <p className="hero-time">{wait === null ? "Passed" : wait < 45 ? "Now" : due(wait)}</p>
+          <p className="hero-where">{wait === null ? `It has gone by ${stop.name}` : toStop > 40 ? `to ${stop.name}, ${formatDistance(toStop)} away` : `Arriving at ${stop.name}`}</p>
         </section>
       )}
       {spare !== null && p.chosen ? (
@@ -406,21 +453,23 @@ export function TripPanel(p: Shared & {
       ) : null}
       {p.chosen && later.length > 0 && <p className="lead">If you miss it: {later.map((t) => minutes(t - p.now)).join(" or ")} min</p>}
 
-      <p className="state">{state}</p>
-      {onMap && v.started && next > 0 && (
-        <div className="between">
-          <div className="bar" key={next} style={{ "--p": progress } as React.CSSProperties} />
-          <span>{name(next - 1)}</span>
-          <span>{name(next)}</span>
-        </div>
-      )}
-      {v.scheduled && <p className="hero-kind">Scheduled, not live</p>}
+      <div className="now keep">
+        <p className="now-label">{!v.started ? "Waiting to leave" : here ? "Stopped at" : "Next stop"}</p>
+        <p className="now-stop">
+          <b>{name(v.started ? next : 0)}</b>
+          {!here && v.started && <span>{nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : formatDistance(left)}</span>}
+        </p>
+        <div className="bar" key={next} style={{ "--p": here ? 1 : v.started ? progress : 0 } as React.CSSProperties} />
+        {v.started && next > 0 && !here && <p className="now-from">{formatDistance(left)} away, after {name(next - 1)}</p>}
+      </div>
 
-      <div className="actions" role="group" aria-label="Camera">
-        <button type="button" className={following ? "" : "main"} onClick={() => p.setCamera(following ? "free" : "ride")}>{following ? "Stop following" : "Follow"}</button>
+      <div className="actions keep" role="group" aria-label="Camera">
+        <button type="button" className={following ? "stop" : "main"} onClick={() => p.setCamera(following ? "free" : "ride")}>{following ? "Stop following" : p.chosen ? "Follow" : `Follow this ${kind}`}</button>
         {p.chosen && <button type="button" aria-pressed={p.camera === "watch"} onClick={() => p.setCamera("watch")}>Watch it approach</button>}
         <button type="button" onClick={p.showLine}>Whole line</button>
       </div>
+
+      <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
 
       <h2>Next stops</h2>
       <ol className="stops">
@@ -428,24 +477,36 @@ export function TripPanel(p: Shared & {
           <li key={`${s.id} ${s.i}`}>
             <button type="button" className="row" aria-current={s.id === stopId && p.chosen ? "true" : undefined} title="Watch it approach this stop" onClick={() => swap({ kind: "trip", route: route.id, trip: v.trip, stop: s.id })}>
               <span className="row-main">{name(s.i)}{p.byStop.get(s.id)?.station && <Lines ids={p.byStop.get(s.id)!.routes} routeById={p.routeById} except={route.id} />}</span>
-              <span className="row-side">{s.t !== null && due(s.t - p.now)}</span>
+              {s.t !== null && <span className="row-side"><b>{due(s.t - p.now)}</b>{clock(s.t)}</span>}
             </button>
           </li>
         ))}
       </ol>
       {more > 0 && (
         <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show fewer stops" : `${more} more stops to ${name(v.pattern.stops.length - 1)}`}
+          {all ? "Show fewer stops" : `${more} more to ${name(last)}`}
         </button>
       )}
 
-      <p className="fresh">
+      <h2>This {kind}</h2>
+      <dl className="facts">
+        <div><dt>Trip</dt><dd>{name(0)} to {name(last)}</dd></div>
+        <div><dt>Progress</dt><dd>{d.done} of {d.total} stops</dd></div>
+        <div><dt>{v.scheduled ? "Due at the end" : "Reaches the end"}</dt><dd>{d.about ? "about " : ""}{clock(d.ends)}</dd></div>
+        {v.gpsAt && hasSchedule(route, p.city) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
+        {train && <div><dt>Length</dt><dd>{route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
+        {!train && v.vehicle && <div><dt>Vehicle</dt><dd>{v.vehicle}</dd></div>}
+        <div><dt>Position</dt><dd>{v.scheduled ? "From the timetable" : v.gpsAt ? `GPS, ${Math.max(0, Math.round(p.now - v.gpsAt))} s ago` : "Estimated"}</dd></div>
+      </dl>
+      {(d.ahead || d.behind) && <div className="neighbours">{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} ahead`, d.ahead)}{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} behind`, d.behind)}</div>}
+
+      <p className="note">
         {v.scheduled
-          ? <>This is where the timetable puts the train. {p.city.agency} doesn't publish real positions, so a delay won't show here. Times are to the nearest minute.</>
+          ? `This is where the timetable puts the train. ${p.city.agency} doesn't publish real positions, so a delay won't show here.`
           : v.gpsAt
-          ? <><i aria-hidden /> GPS from {Math.max(0, Math.round(p.now - v.gpsAt))} s ago. Movement since then is estimated. {lateText(v.late)}.</>
-          : <>{v.offRoute ? "Its GPS isn't on the route right now." : `No GPS for this ${route.mode === "subway" ? "train" : "vehicle"}.`} Position is estimated from TTC's predicted arrivals.</>}
+          ? "Movement since its last GPS report is estimated."
+          : `${v.offRoute ? "Its GPS isn't on the route right now." : `TTC doesn't share GPS for this ${kind}.`} Its position is worked out from TTC's predicted arrivals.`}
       </p>
-    </div>
+    </>
   );
 }

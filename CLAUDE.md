@@ -26,9 +26,13 @@ A separate prototype page: live 3D TTC vehicles, and the STM metro run from its 
 - `shared/ttcPoller.ts` — the only code that calls TTC. One instance serves everyone; feeds refresh about every 30 s upstream, so never poll faster, and never call TTC from the browser.
 - `workers/live/` — Cloudflare Worker + a single Durable Object around the poller. The page finds it through `VITE_LIVE_API` at build time.
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
-- `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` — UI. Views live in the URL hash (`view.ts`).
+- `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` (left panel), `Dock.tsx` (bottom bar) — UI. Views live in the URL hash (`view.ts`).
 - `src/live/trail.ts` — Back. Each history entry remembers how its view looked (map position, following, scroll). Links use `go`; changes within a view (direction, stop on a trip) use `swap`, which adds no Back step. Returning to the city must never re-centre the map.
 - `src/live/stations.ts` — merges a station's platforms into one `Place`. Trips use platform ids, so match through `platforms`, never the place's own id. `badges.ts` draws the line badges in map labels.
+- Look: panels are dark in both colour schemes (`live.css` tokens), the map stays grey, and the line's colour is the only accent. Rapid transit is drawn as a dark track bed with a thin coloured core.
+- `src/live/details.ts` — facts about one vehicle (progress, arrival at the end, neighbours). Pure and tested. Train lengths per line are in `cities.ts`.
+- `/alerts` — TTC service alerts through the same poller. It is an extra: if it fails, the page must not say the live feed is down.
+- The panel folds to a small card; elements with the class `keep` stay visible. `Scene.covers` measures the panels so the camera frames the clear part of the map.
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
 - Montréal (`#/montreal/...`) has no live source: STM publishes no metro positions or predictions. `src/live/schedule.ts` works out which trips run now. Never present it as live. What differs per city is in `src/live/cities.ts`.
