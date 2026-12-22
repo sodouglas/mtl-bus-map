@@ -100,4 +100,6 @@ Every push to `main` deploys two copies of the site:
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
 - Place search on the route map: [Photon](https://photon.komoot.io)
 
+The live map is inspired by [Subwaze](https://subwaze.io/), a live 3D map of the New York subway by [@gritty_grossman](https://x.com/gritty_grossman).
+
 Routely is not affiliated with the TTC, the STM or any other agency.

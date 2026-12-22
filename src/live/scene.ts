@@ -107,6 +107,9 @@ interface Drawn {
 
 type MapLook = Omit<Look, "scroll" | "camera" | "followZoom">;
 
+/** Shown with the map credits. The creator goes by this handle in public. */
+const INSPIRED_BY = 'Inspired by <a href="https://subwaze.io/" target="_blank" rel="noopener">Subwaze</a> by <a href="https://x.com/gritty_grossman" target="_blank" rel="noopener">@gritty_grossman</a>';
+
 export class Scene {
   onPick: (p: Pick) => void = () => undefined;
   onCamera: (c: Camera) => void = () => undefined;
@@ -174,7 +177,7 @@ export class Scene {
       minZoom: 9.5,
       attributionControl: false,
     });
-    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: [city.credit, WEATHER_CREDIT] }), "bottom-right");
+    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: [city.credit, INSPIRED_BY, WEATHER_CREDIT] }), "bottom-right");
     // Credits stay folded into their "i" until pressed; the intro names OpenStreetMap, which its rules ask for. MapLibre opens them only while adding "maplibregl-compact" itself.
     const credit = container.querySelector(".maplibregl-ctrl-attrib");
     credit?.classList.add("maplibregl-compact");
