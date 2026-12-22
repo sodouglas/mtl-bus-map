@@ -7,6 +7,7 @@ import { badgeStrip } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { headed, type Place } from "./stations";
 import type { City } from "./cities";
+import type { Look } from "./trail";
 import { SIZE, VehicleLayer, metresPerPixel, type Car } from "./vehicles3d";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -90,6 +91,8 @@ export class Scene {
   private chase: { lon: number; lat: number; bearing: number; zoom: number } | null = null;
   private landsAt: number | null = null;
   private followZoom = FOLLOW.zoom;
+  /** While the page itself is moving a free camera: where to, if that is a remembered look. */
+  private gliding: { to: Look | null } | null = null;
   private readonly tag: maplibregl.Marker;
   private readonly pin: maplibregl.Marker;
   private readonly hover: maplibregl.Marker;
@@ -351,14 +354,41 @@ export class Scene {
     const cam = this.map.cameraForBounds(bounds as maplibregl.LngLatBoundsLike, { padding: this.padding(), maxZoom: opts.maxZoom, bearing: opts.bearing });
     this.map.setPadding(kept);
     if (!cam) return;
-    this.map.easeTo({ ...cam, padding: none, pitch: opts.pitch, bearing: opts.bearing, duration: calm() ? 0 : 1600 });
+    this.glide({ ...cam, padding: none, pitch: opts.pitch, bearing: opts.bearing, duration: calm() ? 0 : 1600 });
+  }
+
+  private glide(to: maplibregl.EaseToOptions, look: Look | null = null): void {
+    this.map.easeTo(to);
+    if (!to.duration) return;
+    const mine = { to: look };
+    this.gliding = mine;
+    void this.map.once("moveend", () => {
+      if (this.gliding === mine) this.gliding = null;
+    });
+  }
+
+  /** How the map looks now. Null when it is part way through framing a view, which isn't worth keeping. */
+  look(): Omit<Look, "scroll"> | null {
+    if (this.camera === "free" && this.gliding) return this.gliding.to;
+    const { lng, lat } = this.map.getCenter();
+    const { top = 0, bottom = 0, left = 0, right = 0 } = this.map.getPadding();
+    return { center: [lng, lat], zoom: this.map.getZoom(), pitch: this.map.getPitch(), bearing: this.map.getBearing(), padding: { top, bottom, left, right }, camera: this.camera, followZoom: this.followZoom };
+  }
+
+  /** Puts the map back as `look()` found it, following again if it was. */
+  restore(look: Look, instantly = false): void {
+    this.setCamera(look.camera);
+    this.followZoom = look.followZoom;
+    if (look.camera !== "free") return;
+    const { center, zoom, pitch, bearing, padding } = look;
+    this.glide({ center, zoom, pitch, bearing, padding, duration: instantly || calm() ? 0 : 1000 }, look);
   }
 
   showCity(): void {
     this.setCamera("free");
     const phone = this.map.getContainer().clientWidth < 768;
     const { top, bottom } = this.padding();
-    this.map.easeTo({ center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], pitch: 35, bearing: -17, offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: calm() ? 0 : 1400 });
+    this.glide({ center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], pitch: 35, bearing: -17, offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: calm() ? 0 : 1400 });
   }
 
   showRoute(route: NetworkRoute): void {
@@ -380,7 +410,7 @@ export class Scene {
   letGo(): void {
     if (this.camera === "free") return;
     this.setCamera("free");
-    this.map.easeTo({ zoom: Math.min(this.map.getZoom(), 15), pitch: 42, duration: calm() ? 0 : 1400 });
+    this.glide({ zoom: Math.min(this.map.getZoom(), 15), pitch: 42, duration: calm() ? 0 : 1400 });
   }
 
   showStop(stop: Place): void {
@@ -394,7 +424,7 @@ export class Scene {
   private closeUp(at: { lon: number; lat: number }): void {
     this.setCamera("free");
     const { top, bottom, left, right } = this.padding();
-    this.map.easeTo({ center: [at.lon, at.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
+    this.glide({ center: [at.lon, at.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
   }
 
   setCamera(c: Camera): void {
@@ -431,9 +461,9 @@ export class Scene {
   private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Car[]): void {
     const [cars, len, width, height] = this.size(mode);
     const mpp = metresPerPixel(this.map);
-    const want = { subway: 20, streetcar: 15, bus: 9 }[mode] * boost;
+    const want = { subway: 30, streetcar: 23, bus: 15 }[mode] * boost;
     const long = Math.max(1, (want * mpp) / (cars * len));
-    const fat = Math.max(1, (3.6 * boost * mpp) / width);
+    const fat = Math.max(1, (5.4 * boost * mpp) / width);
     const head = along(v.shape, d);
     this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v });
     for (let i = 0; i < cars; i++) {
@@ -455,7 +485,7 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 4.5 : f.trip ? 1.4 : 1.8, cars);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#8d95a1") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 4 : f.trip ? 1.4 : 1.8, cars);
       }
       if (f.trip) this.follow(f, f.trip, now, dt);
     } else {
@@ -464,8 +494,8 @@ export class Scene {
         if (this.hiddenModes.has(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, width, height] = this.size(m.mode);
-        const length = Math.max(n * len, (m.mode === "bus" ? 6 : 11) * mpp);
-        const fat = Math.max(1, (m.mode === "bus" ? 2.4 : 3.2) * mpp / width);
+        const length = Math.max(n * len, (m.mode === "bus" ? 13 : 19) * mpp);
+        const fat = Math.max(1, (m.mode === "bus" ? 5 : 6) * mpp / width);
         cars.push({ lon, lat, bearing: m.bearing, length, width: width * fat, height: height * Math.min(fat, 6), color: m.color });
         this.seen.push({ route: m.route, trip: m.trip, lon, lat });
       }

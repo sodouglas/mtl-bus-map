@@ -20,7 +20,11 @@ export function parseView(hash: string): View {
   return { kind: "city" };
 }
 
-export function go(view: View, city: City = parseCity(location.hash)): void {
+export function hashOf(view: View, city: City): string {
   const parts = view.kind === "city" ? [] : view.kind === "route" ? ["route", view.route, view.dir] : view.kind === "stop" ? ["stop", view.stop] : ["trip", view.route, view.trip, view.stop ?? ""];
-  location.hash = `/${(city.id === "montreal" ? ["montreal", ...parts] : parts).map((p) => encodeURIComponent(p)).join("/")}`;
+  return `#/${(city.id === "montreal" ? ["montreal", ...parts] : parts).map((p) => encodeURIComponent(p)).join("/")}`;
+}
+
+export function go(view: View, city: City = parseCity(location.hash)): void {
+  location.hash = hashOf(view, city);
 }
