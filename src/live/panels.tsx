@@ -45,20 +45,22 @@ function lateText(late: number): string {
   return s === "ontime" || m === 0 ? "On time" : `${m} min ${s}`;
 }
 
+const paint = (r: NetworkRoute) => ({ "--c": r.color, "--on": ink(r.color) }) as React.CSSProperties;
+
 /** The route's number as its signs show it. `number` adds the branch, as in 94A. */
 function Badge({ route, number }: { route: NetworkRoute; number?: string | null }) {
   return (
-    <span className={`badge badge--${route.mode}`} style={{ background: route.color, color: ink(route.color) }}>
+    <span className={`badge badge--${route.night ? "night" : route.mode}`} style={paint(route)}>
       {number ?? route.short}
     </span>
   );
 }
 
-/** Number and direction side by side, like the sign on a stop. Trains go by their last station instead. */
+/** Number above direction, like the marker on a stop. Trains go by their last station instead. */
 function Sign({ route, head }: { route: NetworkRoute; head: string }) {
   const { number, way } = signOf(head);
   const badge = <Badge route={route} number={number} />;
-  return way ? <span className="sign">{badge}<span>{way}</span></span> : badge;
+  return way ? <span className={`sign${route.night ? " sign--night" : ""}`} style={paint(route)}>{badge}<span><i aria-hidden>{way[0]}</i>{way}</span></span> : badge;
 }
 
 /** The lines at a station, or the route numbers at a stop. */
@@ -339,14 +341,13 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
         <ul className="list arrivals">
           {sorted.map((g) => {
             const wait = g.next[0].time - p.now;
-            const { number, way } = signOf(g.next[0].v.pattern.head);
             return (
               <li key={`${g.route.id} ${g.head}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: g.route.id, trip: g.next[0].v.trip, stop: g.next[0].stop })}>
-                  <Badge route={g.route} number={number} />
+                  <Sign route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
-                    <small>{way && `${way}, `}{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
+                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
                   </span>
                   <span className={`eta${walk !== null && walk > wait ? " eta--missed" : ""}`}>{due(wait)}</span>
                 </button>

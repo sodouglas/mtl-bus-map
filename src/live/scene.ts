@@ -670,7 +670,7 @@ export class Scene {
     if (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus) return;
     const r = this.routes.get(route);
     const round = mode === "subway";
-    if (r) out.bullets.push({ lon: at.lon, lat: at.lat, height, text: r.short, color, round, size: round ? 20 : 28 });
+    if (r) out.bullets.push({ lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size: round ? 20 : 28 });
   }
 
   private frame(): void {
@@ -869,8 +869,8 @@ export class Scene {
   }
 
   private badge(r: NetworkRoute, number: string | null = null): HTMLElement {
-    const b = Object.assign(document.createElement("i"), { className: `badge badge--${r.mode}`, textContent: number ?? r.short });
-    b.style.cssText = `background:${r.color};color:${ink(r.color)}`;
+    const b = Object.assign(document.createElement("i"), { className: `badge badge--${r.night ? "night" : r.mode}`, textContent: number ?? r.short });
+    b.style.cssText = `--c:${r.color};--on:${ink(r.color)}`;
     return b;
   }
 

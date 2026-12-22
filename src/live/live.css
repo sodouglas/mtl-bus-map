@@ -102,20 +102,28 @@ h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
 .back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back:hover { color: var(--ink); }
 
-.badge { display: inline-block; min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font: 700 15px/20px "Roboto Condensed", Geist, system-ui, sans-serif; letter-spacing: 0; }
-.badge--subway { min-width: 20px; padding-inline: 0; border-radius: 99px; }
+.badge { display: inline-block; background: var(--c); color: var(--on); min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font: 700 15px/20px "Roboto Condensed", Geist, system-ui, sans-serif; letter-spacing: 0; }
+.badge--subway { min-width: 20px; padding-inline: 0; border-radius: 99px; font: 700 13px/20px Geist, system-ui, sans-serif; }
+.badge--night { padding: 0 3px; background: #fff; color: var(--c); box-shadow: 0 0 0 1px var(--c) inset; }
+.badge--night::after { content: ""; display: inline-block; width: 0.5em; height: 0.5em; margin-left: 1px; vertical-align: 0.28em; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7 0a10 10 0 1 0 13 13A10 10 0 0 1 7 0z'/%3E%3C/svg%3E") center / contain no-repeat; }
 h1 .badge { line-height: 24px; }
-h1 .badge--subway { min-width: 24px; }
-/* Number and direction, black and white in both themes like the sign itself. */
-.sign { display: inline-flex; margin-right: 4px; border-radius: 4px; background: #000; color: #fff; box-shadow: 0 0 0 1px var(--line); font: 700 16px/24px "Roboto Condensed", Geist, system-ui, sans-serif; letter-spacing: 0; vertical-align: 1px; }
-.sign .badge { margin: 0; border-radius: 4px 0 0 4px; }
-.sign > :last-child { padding: 0 8px; }
+h1 .badge--subway { min-width: 24px; font-size: 15px; line-height: 24px; }
+/* TTC's stop marker: the number, then the direction in a strip of the opposite colours. The same in both themes. */
+.sign { display: inline-block; flex: none; border: 1px solid var(--c); border-radius: 5px; overflow: hidden; background: #fff; color: var(--c); font: 600 10px/14px Geist, system-ui, sans-serif; letter-spacing: 0; text-align: center; }
+.sign .badge { display: block; margin: 0; border: 0; border-radius: 0; font-size: 20px; line-height: 23px; }
+.sign > :last-child { display: flex; align-items: center; justify-content: center; gap: 3px; padding: 0 4px; }
+.sign i { width: 10px; border-radius: 2px; background: var(--c); color: #fff; font-style: normal; font-size: 8px; line-height: 10px; }
+.sign--night > :last-child { background: var(--c); color: #fff; }
+.sign--night i { background: #fff; color: var(--c); }
+h1:has(.sign) { display: flex; align-items: center; gap: 10px; }
+h1 .sign { font-size: 11px; line-height: 16px; }
+h1 .sign .badge { font-size: 24px; line-height: 28px; }
 .lines { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 6px; vertical-align: 1px; }
 .lines .badge { min-width: 0; padding: 0 5px; font-size: 13px; line-height: 16px; }
-.lines .badge--subway { width: 16px; padding: 0; }
+.lines .badge--subway { width: 16px; padding: 0; font-size: 11px; line-height: 16px; }
 h1 + .lines { display: flex; margin: -4px 0 12px; }
 h1 + .lines .badge { font-size: 15px; line-height: 20px; }
-h1 + .lines .badge--subway { width: 20px; }
+h1 + .lines .badge--subway { width: 20px; font-size: 13px; line-height: 20px; }
 
 .find { display: flex; gap: 8px; }
 .find input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--well); }
@@ -274,7 +282,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .card-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .card-row .badge { flex: none; min-width: 34px; padding: 0 5px; font-size: 14px; font-style: normal; line-height: 18px; }
 .tag > .badge { margin-right: 2px; font-style: normal; }
-.card-row .badge--subway { min-width: 18px; padding: 0; }
+.card-row .badge--subway { min-width: 18px; padding: 0; font-size: 12px; line-height: 18px; }
 .card-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-row b { flex: none; padding-left: 8px; }
 .card-rest { margin-top: 5px; color: var(--dim); font-size: 12px; }

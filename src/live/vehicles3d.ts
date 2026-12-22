@@ -46,6 +46,8 @@ export interface Bullet {
   color: string;
   /** A line's circle, rather than a route's plate. */
   round: boolean;
+  /** Coloured on white, rather than white on the colour. */
+  night: boolean;
   size: number;
 }
 
@@ -281,8 +283,8 @@ export class VehicleLayer implements CustomLayerInterface {
   }
 
   /** Where a badge is in the texture, drawing it the first time it's needed. */
-  private cell(text: string, color: string, round: boolean): number {
-    const key = `${text} ${color} ${round}`;
+  private cell({ text, color, round, night }: Bullet): number {
+    const key = `${text} ${color} ${round} ${night}`;
     const known = this.cells.get(key);
     if (known !== undefined) return known;
     const i = this.cells.size % (CELLS * CELLS);
@@ -292,13 +294,13 @@ export class VehicleLayer implements CustomLayerInterface {
     c.beginPath();
     if (round) c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
     else c.roundRect(x - CELL / 2 + 3, y - 20, CELL - 6, 40, 8);
-    c.fillStyle = color;
+    c.fillStyle = night ? "#fff" : color;
     c.fill();
     c.lineWidth = 4;
-    c.strokeStyle = "rgb(20 23 28 / 0.75)";
+    c.strokeStyle = night ? color : "rgb(20 23 28 / 0.75)";
     c.stroke();
-    c.fillStyle = ink(color);
-    c.font = `700 ${round ? 42 : 35}px ${NUMBERS}`;
+    c.fillStyle = night ? color : ink(color);
+    c.font = round ? "700 36px Geist, system-ui, sans-serif" : `700 35px ${NUMBERS}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, x, y + 2);
@@ -359,7 +361,7 @@ export class VehicleLayer implements CustomLayerInterface {
       const c = this.bullets[i];
       const [x, y] = this.local(c.lon, c.lat);
       position.setXYZ(i, x, y, c.height);
-      look.setXY(i, this.cell(c.text, c.color, c.round), c.size * this.map.getPixelRatio());
+      look.setXY(i, this.cell(c), c.size * this.map.getPixelRatio());
     }
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = true;
