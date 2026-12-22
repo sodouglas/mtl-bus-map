@@ -11,7 +11,7 @@ import { RadiusControl } from "./components/RadiusControl";
 import { distanceToPolyline, findClosestStop } from "./geometry";
 import { reverseGeocode } from "./geocoding";
 import { WelcomeModal } from "./components/WelcomeModal";
-import { WELCOME_DISMISSED_KEY } from "./welcomeSlides";
+import { WELCOME_DISMISSED_KEY, WELCOME_SLIDES } from "./welcomeSlides";
 
 const DEFAULT_RADIUS = 200;
 
@@ -669,7 +669,9 @@ export default function App() {
           allowHeaderCollapse={!isMobile}
         />
       </div>
-      {welcomeOpen ? <WelcomeModal onDismiss={dismissWelcome} /> : null}
+      {welcomeOpen ? (
+        <WelcomeModal slides={WELCOME_SLIDES} onDismiss={dismissWelcome} />
+      ) : null}
     </div>
   );
 }

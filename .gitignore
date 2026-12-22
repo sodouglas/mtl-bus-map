@@ -32,3 +32,7 @@ scripts/.gtfs-cache/
 # Git worktrees
 .claude/worktrees/
 .superpowers/
+
+# Live page schedule data
+public/live/
+.wrangler/

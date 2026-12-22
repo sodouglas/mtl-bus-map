@@ -21,11 +21,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run process-gtfs
+      # A TTC download problem should only cost the live page, not the whole site.
+      - run: npm run process-live
+        continue-on-error: true
+      - run: npm test
       - run: npm run build
+        env:
+          VITE_LIVE_API: ${{ vars.VITE_LIVE_API }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
