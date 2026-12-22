@@ -31,6 +31,12 @@ export function pill(color: string): [ImageData, Partial<StyleImageMetadata>] {
   return [c.getImageData(0, 0, w, h), { pixelRatio: 2, stretchX: [[34, 38]], stretchY: [[23, 25]], content: [22, 8, w - 22, h - 12] }];
 }
 
+/** Part of the way from one #rrggbb colour to another. */
+export function mix(from: string, to: string, part: number): string {
+  const at = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return `#${[1, 3, 5].map((i) => Math.round(at(from, i) + (at(to, i) - at(from, i)) * part).toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** A row of round badges at twice their shown size (18 px, 3 px apart). */
 export function badgeStrip(routes: NetworkRoute[]): ImageData {
   const size = 36;

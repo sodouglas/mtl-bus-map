@@ -50,12 +50,18 @@ export interface Bullet {
   /** Coloured on white, rather than white on the colour. */
   night: boolean;
   size: number;
+  /** From 0, unseen, to 1. */
+  opacity: number;
+  /** Which way it is going. Adds a point on that side, so a train's number can't pass for a station's. */
+  heading?: number;
 }
 
 const MAX_CARS = 6000;
 const MAX_MODELS = 1600;
 const MAX_GLOWS = 1200;
 const MAX_BULLETS = 900;
+/** The pointed shape behind a number is this much bigger, to leave room for its tip. */
+const POINTER = 1.9;
 
 /** One car, 1×1×1, facing +y. Vertex colours are tinted by each vehicle's colour. */
 function carGeometry(): THREE.BufferGeometry {
@@ -232,22 +238,38 @@ export class VehicleLayer implements CustomLayerInterface {
     texture.colorSpace = THREE.SRGBColorSpace;
     const spots = new THREE.BufferGeometry();
     spots.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 3), 3));
-    spots.setAttribute("look", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 2), 2));
+    spots.setAttribute("look", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 3), 3));
+    spots.setAttribute("ahead", new THREE.BufferAttribute(new Float32Array(MAX_BULLETS * 2), 2));
     this.points = new THREE.Points(
       spots,
       new THREE.ShaderMaterial({
         transparent: true,
         depthTest: false,
         depthWrite: false,
-        uniforms: { atlas: { value: texture } },
+        uniforms: { atlas: { value: texture }, screen: { value: new THREE.Vector2(1, 1) } },
         vertexShader: `
-          attribute vec2 look; varying float cell;
-          void main() { cell = look.x; gl_PointSize = look.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+          attribute vec3 look; attribute vec2 ahead; uniform vec2 screen; varying float cell; varying float opacity; varying vec2 up;
+          void main() {
+            cell = look.x; gl_PointSize = look.y; opacity = look.z; up = vec2(0.0, 1.0);
+            mat4 toScreen = projectionMatrix * modelViewMatrix;
+            gl_Position = toScreen * vec4(position, 1.0);
+            if (ahead != vec2(0.0)) {
+              // A spot a little further along says which way that is on the screen, however the map is turned.
+              vec4 next = toScreen * vec4(position.xy + ahead * 20.0, position.z, 1.0);
+              vec2 way = (next.xy / next.w - gl_Position.xy / gl_Position.w) * screen;
+              if (length(way) > 0.0) up = normalize(way);
+            }
+          }`,
         fragmentShader: `
-          uniform sampler2D atlas; varying float cell;
+          uniform sampler2D atlas; varying float cell; varying float opacity; varying vec2 up;
           void main() {
             vec2 at = vec2(mod(cell, ${CELLS}.0), floor(cell / ${CELLS}.0));
-            gl_FragColor = texture2D(atlas, (at + gl_PointCoord) / ${CELLS}.0);
+            vec2 p = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
+            vec2 spot = vec2(dot(p, vec2(up.y, -up.x)), -dot(p, up)) + 0.5;
+            // Turned, its corners reach into the neighbouring badges.
+            if (spot != clamp(spot, 0.0, 1.0)) discard;
+            gl_FragColor = texture2D(atlas, (at + spot) / ${CELLS}.0);
+            gl_FragColor.a *= opacity;
             #include <colorspace_fragment>
           }`,
       }),
@@ -390,8 +412,8 @@ export class VehicleLayer implements CustomLayerInterface {
   }
 
   /** Where a badge is in the texture, drawing it the first time it's needed. */
-  private cell({ text, color, round, night }: Bullet): number {
-    const key = `${text} ${color} ${round} ${night}`;
+  private cell({ text, color, round, night, heading }: Bullet, pointer = false): number {
+    const key = pointer ? `pointer ${color}` : `${text} ${color} ${round} ${night} ${heading !== undefined}`;
     const known = this.cells.get(key);
     if (known !== undefined) return known;
     const i = this.cells.size % (CELLS * CELLS);
@@ -399,18 +421,28 @@ export class VehicleLayer implements CustomLayerInterface {
     const x = ((i % CELLS) + 0.5) * CELL;
     const y = (Math.floor(i / CELLS) + 0.5) * CELL;
     c.beginPath();
-    if (round) c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
+    if (pointer) {
+      // A circle drawn out to a tip at the top, a little wider than the number's own circle.
+      const r = (CELL / 2 - 3) / POINTER + 0.5;
+      const tip = CELL / 2 - 4;
+      const lean = Math.acos(r / tip);
+      c.arc(x, y, r, -Math.PI / 2 + lean, -Math.PI / 2 - lean);
+      c.lineTo(x, y - tip);
+      c.closePath();
+      c.lineJoin = "round";
+    } else if (round) c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
     else c.roundRect(x - CELL / 2 + 3, y - 20, CELL - 6, 40, 8);
     c.fillStyle = night ? "#fff" : color;
     c.fill();
     c.lineWidth = 4;
     c.strokeStyle = night ? color : "rgb(20 23 28 / 0.75)";
-    c.stroke();
+    // On a pointed badge the outline runs around the point instead.
+    if (pointer || heading === undefined) c.stroke();
     c.fillStyle = night ? color : ink(color);
     c.font = round ? '700 36px "Geist Variable", system-ui, sans-serif' : `700 35px ${NUMBERS}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.fillText(text, x, y + 2);
+    if (!pointer) c.fillText(text, x, y + 2);
     this.cells.set(key, i);
     (this.points.material.uniforms.atlas.value as THREE.Texture).needsUpdate = true;
     return i;
@@ -463,15 +495,27 @@ export class VehicleLayer implements CustomLayerInterface {
 
     const position = this.points.geometry.getAttribute("position") as THREE.BufferAttribute;
     const look = this.points.geometry.getAttribute("look") as THREE.BufferAttribute;
-    const b = Math.min(this.bullets.length, MAX_BULLETS);
-    for (let i = 0; i < b; i++) {
-      const c = this.bullets[i];
+    const ahead = this.points.geometry.getAttribute("ahead") as THREE.BufferAttribute;
+    const canvas = this.map.getCanvas();
+    (this.points.material.uniforms.screen.value as THREE.Vector2).set(canvas.width, canvas.height);
+    let b = 0;
+    for (const c of this.bullets) {
+      const pointed = c.heading !== undefined;
+      if (b + (pointed ? 2 : 1) > MAX_BULLETS) break;
       const [x, y] = this.local(c.lon, c.lat);
-      position.setXYZ(i, x, y, c.height);
-      look.setXY(i, this.cell(c), c.size * this.map.getPixelRatio());
+      const size = c.size * this.map.getPixelRatio();
+      if (pointed) {
+        const turn = (c.heading! * Math.PI) / 180;
+        position.setXYZ(b, x, y, c.height);
+        ahead.setXY(b, Math.sin(turn), Math.cos(turn));
+        look.setXYZ(b++, this.cell(c, true), size * POINTER, c.opacity);
+      }
+      position.setXYZ(b, x, y, c.height);
+      ahead.setXY(b, 0, 0);
+      look.setXYZ(b++, this.cell(c), size, c.opacity);
     }
     this.points.geometry.setDrawRange(0, b);
-    position.needsUpdate = look.needsUpdate = true;
+    position.needsUpdate = look.needsUpdate = ahead.needsUpdate = true;
 
     if (this.sky && this.glare.visible) this.placeSun(this.map, this.sky);
     if (this.clouds.visible) this.clouds.material.uniforms.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 3600;

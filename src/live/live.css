@@ -235,9 +235,10 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .stops { padding: 4px 0; }
 .stops li { position: relative; }
 .stops .row { min-height: calc(var(--row) - 4px); padding-left: 34px; }
-.stops li::before { content: ""; position: absolute; z-index: 1; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--c); pointer-events: none; }
+.stops li::before { content: ""; position: absolute; z-index: 1; left: 6px; top: 0; bottom: 0; width: 2px; background: var(--c); pointer-events: none; }
 .stops li:first-child::before { top: 50%; }
-.stops li::after { content: ""; position: absolute; z-index: 1; left: 1px; top: calc(50% - 5px); width: 10px; height: 10px; border: 2px solid var(--c); border-radius: 50%; background: var(--solid); pointer-events: none; }
+.stops li:last-child::before { bottom: 50%; }
+.stops li::after { content: ""; position: absolute; z-index: 1; left: 0; top: calc(50% - 7px); box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--c); border-radius: 50%; background: var(--solid); pointer-events: none; }
 .stops .row-side { display: flex; flex-direction: row-reverse; }
 .stops .row-side b { min-width: 52px; color: var(--ink); font-size: 14px; font-weight: var(--medium); }
 .more { width: 100%; min-height: calc(var(--row) - 4px); margin-bottom: 4px; padding: 0 0 0 22px; color: var(--dim); font-size: 13px; text-align: left; }
@@ -295,7 +296,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .card > b { text-wrap: balance; }
 .card-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .card-row .badge { flex: none; min-width: 34px; padding: 0 5px; font-size: 14px; font-style: normal; line-height: 18px; }
-.tag > .badge { margin-right: 2px; font-style: normal; }
+.tag > .badge, .tag b > .badge { margin-right: 2px; font-style: normal; }
 .card-row .badge--subway { min-width: 18px; padding: 0; font-size: 12px; line-height: 18px; }
 .card-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-row b { flex: none; padding-left: 8px; }
