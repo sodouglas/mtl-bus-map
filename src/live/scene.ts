@@ -9,6 +9,7 @@ import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type S
 import { headed, repeats, type Place } from "./stations";
 import type { City } from "./cities";
 import type { Look } from "./trail";
+import { pieceAt } from "./models";
 import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -61,6 +62,8 @@ interface Seen {
 
 /** Smallest drawn size in pixels, [whole length, width]. Real ones would vanish at city scale. */
 const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22, 6.5], bus: [14, 5.5] };
+/** Vehicles turn from their colour to their real paint between these multiples of their least width. */
+const REAL = [1.4, 1.9];
 const GLIDE = 30;
 /** Following: close enough to see a whole train, from behind and to one side. */
 const FOLLOW = { zoom: 16.7, pitch: 60, side: -32, fly: 2400 };
@@ -131,6 +134,8 @@ export class Scene {
     this.layer = new VehicleLayer(city.centre);
     const dark = matchMedia("(prefers-color-scheme: dark)");
     this.map = new maplibregl.Map({
+      // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
+      canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
       style: mapStyle(dark.matches),
       center: city.centre,
@@ -542,17 +547,33 @@ export class Scene {
   /** Seen from far away, full-size vehicles would hide the lines they run on. */
   private shrink = () => Math.max(0.6, Math.min(1, (this.map.getZoom() - 8.5) / 3.7));
 
-  private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Drawn): void {
+  /** Least length and width in pixels. Vehicles grow as you zoom in, and get closer to their real proportions. */
+  private least(mode: Mode, boost = 1): [number, number] {
+    const k = Math.max(boost, 1 + Math.max(0, Math.min(1.1, (this.map.getZoom() - 14.5) * 0.75)));
+    return [LEAST[mode][0] * k * Math.min(1.35, 1 + 0.35 * (k - 1)), LEAST[mode][1] * k];
+  }
+
+  /** Gives a car its real looks once it is wide enough on screen to show them. */
+  private dress(car: Car, route: string, mode: Mode, i: number, cars: number, plain = false): Car {
+    const vehicle = this.city.models[mode === "subway" ? route : mode];
+    const real = (car.width / metresPerPixel(this.map) / LEAST[mode][1] - REAL[0]) / (REAL[1] - REAL[0]);
+    if (!vehicle || plain || real <= 0) return car;
+    const { piece, back } = pieceAt(vehicle, i, cars);
+    return { ...car, bearing: car.bearing + (back ? 180 : 0), model: { piece, real: Math.min(1, real) } };
+  }
+
+  private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Drawn, plain = false): void {
     const [cars, len, width, height] = this.size(mode, route);
     const mpp = metresPerPixel(this.map) * this.shrink();
-    const long = Math.max(1, (LEAST[mode][0] * boost * mpp) / (cars * len)) * len;
-    const wide = Math.max(width, LEAST[mode][1] * boost * mpp);
+    const [least, slim] = this.least(mode, boost);
+    const long = Math.max(1, (least * mpp) / (cars * len)) * len;
+    const wide = Math.max(width, slim * mpp);
     const tall = height * Math.min(wide / width, 6);
     const head = along(v.shape, d);
     const body: [number, number][] = [[head.lon, head.lat]];
     for (let i = 0; i < cars; i++) {
       const p = along(v.shape, Math.max(0, d - (i + 0.5) * long));
-      out.cars.push({ ...p, length: long, width: wide, height: tall, color });
+      out.cars.push(this.dress({ ...p, length: long, width: wide, height: tall, color }, route, mode, i, cars, plain));
       const q = along(v.shape, Math.max(0, d - (i + 1) * long));
       body.push([q.lon, q.lat]);
     }
@@ -586,7 +607,7 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#7b8492") : hasSchedule(f.route) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 3.4 : f.trip ? 1.3 : 1.6, out);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#7b8492") : hasSchedule(f.route) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 3.4 : f.trip ? 1.3 : 1.6, out, !mine && (f.trip !== null || hasSchedule(f.route)));
       }
       if (f.trip) this.follow(f, f.trip, now, dt);
     } else {
@@ -594,13 +615,18 @@ export class Scene {
       for (const m of this.movers.values()) {
         if (this.hiddenModes.has(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
-        const [n, len, least, height] = this.size(m.mode, m.route);
-        const length = Math.max(n * len, LEAST[m.mode][0] * mpp);
-        const width = Math.max(least, LEAST[m.mode][1] * mpp);
-        const tall = height * Math.min(width / least, 6);
-        out.cars.push({ lon, lat, bearing: m.bearing, length, width, height: tall, color: m.color });
+        const [n, len, wide, height] = this.size(m.mode, m.route);
+        const [long, slim] = this.least(m.mode);
+        const length = Math.max(n * len, long * mpp);
+        const width = Math.max(wide, slim * mpp);
+        const tall = height * Math.min(width / wide, 6);
         const turn = (m.bearing * Math.PI) / 180;
         const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];
+        // Its route's shape isn't loaded here, so a streetcar's sections stay in a straight line.
+        for (let i = 0; i < n; i++) {
+          const k = 1 - (2 * i + 1) / n;
+          out.cars.push(this.dress({ lon: lon + dx * k, lat: lat + dy * k, bearing: m.bearing, length: length / n, width, height: tall, color: m.color }, m.route, m.mode, i, n));
+        }
         this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2 });
         this.bullet(m.route, { lon, lat }, tall, m.mode, m.color, out);
       }

@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
 import { ink } from "./badges";
+import { pieceGeometry, type Piece } from "./models";
 
 const EARTH = 40075016.686;
 const mercX = (lon: number) => (180 + lon) / 360;
@@ -22,6 +23,8 @@ export interface Car {
   width: number;
   height: number;
   color: string;
+  /** Drawn as this real vehicle, going from `color` (0) to its own paint (1). */
+  model?: { piece: Piece; real: number };
 }
 
 /** Light ahead of a train, or the glow it leaves behind. */
@@ -45,6 +48,7 @@ export interface Bullet {
 }
 
 const MAX_CARS = 6000;
+const MAX_MODELS = 1600;
 const MAX_GLOWS = 1200;
 const MAX_BULLETS = 900;
 
@@ -72,6 +76,18 @@ function carGeometry(): THREE.BufferGeometry {
     box(0.72, 0.99, 0.26, 0.56, 0.14), // windscreens
     box(0.9, 1, 0.5, 0.36, 0.3), // the dark gangway that shows between cars
   ])!;
+}
+
+/** Blends each vehicle from one flat colour to its real paint. Dark parts stay a little darker throughout. */
+function paintMaterial(): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float real;")
+      .replace("#include <color_vertex>", `#include <color_vertex>
+        vColor.rgb = mix(instanceColor.rgb * min(1.0, 0.5 + 1.2 * max(color.r, max(color.g, color.b))), color.rgb, real);`);
+  };
+  return material;
 }
 
 /** Light on the track: 1×1, its bright end at the origin, fading out along +y. */
@@ -104,6 +120,8 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.Camera();
   private readonly mesh: THREE.InstancedMesh;
+  private readonly models = new Map<Piece, THREE.InstancedMesh>();
+  private readonly paint = paintMaterial();
   private readonly glow: THREE.InstancedMesh;
   private readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly atlas = document.createElement("canvas");
@@ -115,6 +133,7 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly local: (lon: number, lat: number) => [number, number];
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
+  private readonly spot = new THREE.Vector4();
 
   constructor([lon0, lat0]: [number, number]) {
     const unit = 1 / (EARTH * Math.cos((lat0 * Math.PI) / 180));
@@ -171,7 +190,7 @@ export class VehicleLayer implements CustomLayerInterface {
       new THREE.BufferGeometry(),
       new THREE.ShaderMaterial({
         transparent: true,
-        depthTest: false,
+        depthWrite: false,
         side: THREE.DoubleSide,
         uniforms: { reach: { value: 4 }, from: { value: 0 }, to: { value: 0 }, time: { value: 0 }, wave: { value: 200 }, color: { value: new THREE.Color("#ffffff") } },
         vertexShader: `
@@ -237,6 +256,28 @@ export class VehicleLayer implements CustomLayerInterface {
     this.ribbon.geometry = g;
   }
 
+  /** The mesh for one kind of vehicle, built the first time one comes into view. */
+  private modelMesh(piece: Piece): THREE.InstancedMesh {
+    let mesh = this.models.get(piece);
+    if (!mesh) {
+      const g = pieceGeometry(piece);
+      g.setAttribute("real", new THREE.InstancedBufferAttribute(new Float32Array(MAX_MODELS), 1));
+      mesh = new THREE.InstancedMesh(g, this.paint, MAX_MODELS);
+      mesh.frustumCulled = false;
+      mesh.setColorAt(0, this.tint);
+      mesh.count = 0;
+      this.models.set(piece, mesh);
+      this.scene.add(mesh);
+    }
+    return mesh;
+  }
+
+  /** Whether a spot is on screen or close to it. Modelled cars are too detailed to draw unseen. */
+  private inView(x: number, y: number): boolean {
+    const { x: u, y: v, w } = this.spot.set(x, y, 0, 1).applyMatrix4(this.camera.projectionMatrix);
+    return w > 0 && Math.abs(u) < 2 * w && Math.abs(v) < 2 * w;
+  }
+
   /** Where a badge is in the texture, drawing it the first time it's needed. */
   private cell(text: string, color: string): number {
     const key = `${text} ${color}`;
@@ -267,20 +308,31 @@ export class VehicleLayer implements CustomLayerInterface {
     if (!this.renderer || !this.map) return;
     this.onFrame();
 
-    const n = Math.min(this.cars.length, MAX_CARS);
-    for (let i = 0; i < n; i++) {
-      const c = this.cars[i];
+    this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as ArrayLike<number> as number[]).multiply(this.model);
+
+    let n = 0;
+    for (const mesh of this.models.values()) mesh.count = 0;
+    for (const c of this.cars) {
       const [x, y] = this.local(c.lon, c.lat);
+      if (c.model && !this.inView(x, y)) continue;
+      const model = c.model && this.modelMesh(c.model.piece);
+      if (model ? model.count >= MAX_MODELS : n >= MAX_CARS) continue;
       this.dummy.position.set(x, y, 0);
       this.dummy.rotation.z = (-c.bearing * Math.PI) / 180;
       this.dummy.scale.set(c.width, c.length, c.height);
       this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
-      this.mesh.setColorAt(i, this.tint.set(c.color));
+      const mesh = model ?? this.mesh;
+      const i = model ? model.count++ : n++;
+      mesh.setMatrixAt(i, this.dummy.matrix);
+      mesh.setColorAt(i, this.tint.set(c.color));
+      if (c.model) (mesh.geometry.getAttribute("real") as THREE.InstancedBufferAttribute).setX(i, c.model.real);
     }
     this.mesh.count = n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    for (const mesh of [this.mesh, ...this.models.values()]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh !== this.mesh) mesh.geometry.getAttribute("real").needsUpdate = true;
+    }
 
     const g = Math.min(this.glows.length, MAX_GLOWS);
     for (let i = 0; i < g; i++) {
@@ -319,7 +371,6 @@ export class VehicleLayer implements CustomLayerInterface {
       u.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 1000;
     } else u.to.value = u.from.value = 0;
 
-    this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as ArrayLike<number> as number[]).multiply(this.model);
     this.renderer.resetState();
     // Drawn over the buildings on purpose: a hidden vehicle answers nothing.
     this.renderer.clearDepth();

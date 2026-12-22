@@ -1,3 +1,5 @@
+import type { Vehicle } from "./models";
+
 export type Size = [cars: number, length: number, width: number, height: number];
 
 /** The metro in Montréal runs from its timetable. Everything else comes from a live feed. */
@@ -22,6 +24,8 @@ export interface City {
   /** Train sizes in metres as [cars, length of each, width, height], for the city and lines that differ. */
   train: Size;
   trainOn?: Record<string, Size>;
+  /** The real vehicle on each rapid transit line, and on streetcar and bus routes. */
+  models: Record<string, Vehicle>;
   credit: string;
 }
 
@@ -29,13 +33,17 @@ export const CITIES: Record<City["id"], City> = {
   toronto: {
     id: "toronto", name: "Toronto", agency: "TTC", files: "ttc", live: true, trains: "S1 S2 S4 S6",
     centre: [-79.385, 43.665], zoom: [12.2, 11.2], reach: 45_000, train: [6, 23, 3.1, 3.6],
-    // Four-car trains on Sheppard. Finch West is a 48 m tram.
-    trainOn: { S4: [4, 23, 3.1, 3.6], S6: [4, 12.1, 2.65, 3.6] },
+    // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.
+    trainOn: { S4: [4, 23, 3.1, 3.6], S5: [10, 6.16, 2.65, 3.6], S6: [4, 12.1, 2.65, 3.6] },
+    models: { S1: "rocket", S2: "t1", S4: "rocket", S5: "freedom", S6: "citadis", streetcar: "outlook", bus: "ttc-bus" },
     credit: "Transit data: TTC, Open Government Licence – Toronto",
   },
   montreal: {
     id: "montreal", name: "Montréal", agency: "STM", files: "stm", live: false, trains: "S1 S2 S4 S5",
     centre: [-73.645, 45.512], zoom: [11.4, 10.3], reach: 35_000, train: [9, 17, 2.5, 3.6],
+    // The Blue line's trains are shorter. Green mixes both kinds; most of its trains are Azur.
+    trainOn: { S5: [6, 17, 2.5, 3.6] },
+    models: { S1: "azur", S2: "azur", S4: "mr73", S5: "mr73", bus: "stm-bus" },
     credit: "Transit data: STM, CC BY 4.0",
   },
 };

@@ -16,7 +16,7 @@ export interface Agency {
   name: string;
   feeds: Partial<Record<FeedName, { url: string; every: number }>>;
   headers?: Record<string, string>;
-  alerts: (bytes: Uint8Array) => Snapshot<AlertRow>;
+  alerts: (bytes: Uint8Array, now: number) => Snapshot<AlertRow>;
   /** Set when it needs a key that this server doesn't have. */
   missingKey?: boolean;
 }
@@ -141,8 +141,9 @@ const STOPPED = /\b(interrupt|interromp|suspend|no (métro )?service|aucun servi
 const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 /** STM's service status is JSON, and lists a metro line even when all is well. */
-function decodeStatus(bytes: Uint8Array): Snapshot<AlertRow> {
-  const { header, alerts } = JSON.parse(new TextDecoder().decode(bytes)) as { header?: { timestamp?: number }; alerts?: StmAlert[] };
+/** Dated by when we asked: STM's own timestamp can be many minutes old while the status still holds. */
+function decodeStatus(bytes: Uint8Array, now: number): Snapshot<AlertRow> {
+  const { alerts } = JSON.parse(new TextDecoder().decode(bytes)) as { alerts?: StmAlert[] };
   if (!Array.isArray(alerts)) throw new Error("unexpected service status");
   const rows: AlertRow[] = [];
   for (const a of alerts) {
@@ -159,7 +160,7 @@ function decodeStatus(bytes: Uint8Array): Snapshot<AlertRow> {
     const kind = !metro ? "change" : STOPPED.test(text) ? "closed" : "delay";
     for (const p of [a.active_periods ?? {}].flat()) rows.push([kind, text, routes, [], p.start ?? 0, p.end ?? 0]);
   }
-  return { t: header?.timestamp ?? Math.floor(Date.now() / 1000), rows };
+  return { t: now, rows };
 }
 
 /** The agency can't be asked at all, as opposed to not answering right now. */
@@ -183,7 +184,7 @@ export class Poller {
     this.now = now;
   }
 
-  private async read<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array) => Snapshot<T>): Promise<Snapshot<T>> {
+  private async read<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array, now: number) => Snapshot<T>): Promise<Snapshot<T>> {
     const { name: agency, feeds, missingKey } = this.agency;
     if (missingKey) throw new NoKey(`${agency} needs a key`);
     if (!state.pending && this.now() >= state.nextAt) {
@@ -193,11 +194,11 @@ export class Poller {
     }
     // First visitor waits for data; later ones get what we have while it refreshes.
     if (state.pending && (!state.data || this.now() - state.data.t > 2 * (feeds[name]?.every ?? 0))) await state.pending;
-    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable${state.why && `: ${state.why}`}`);
+    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable: ${state.why || "out of date"}`);
     return state.data;
   }
 
-  private async refresh<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array) => Snapshot<T>): Promise<void> {
+  private async refresh<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array, now: number) => Snapshot<T>): Promise<void> {
     const feed = this.agency.feeds[name];
     if (!feed) return;
     const { url, every } = feed;
@@ -211,7 +212,7 @@ export class Poller {
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       stage = "unreadable reply";
-      const fresh = decode(bytes);
+      const fresh = decode(bytes, Math.floor(this.now()));
       state.failures = 0;
       state.why = "";
       if (!fresh.rows.length) {
