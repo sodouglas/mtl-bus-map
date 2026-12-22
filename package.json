@@ -9,15 +9,20 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "process-gtfs": "tsx scripts/process-gtfs.ts",
-    "dev:fresh": "npm run process-gtfs && npm run dev"
+    "dev:fresh": "npm run process-gtfs && npm run dev",
+    "process-live": "tsx scripts/process-live-ttc.ts",
+    "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\""
   },
   "dependencies": {
     "@types/leaflet": "^1.9.21",
+    "gtfs-realtime-bindings": "^2.2.0",
     "jszip": "^3.10.1",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^6.23.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-leaflet": "^5.0.0",
+    "three": "^0.188.0",
     "tsx": "^4.21.0"
   },
   "devDependencies": {
@@ -25,6 +30,7 @@
     "@types/node": "^24.12.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.0.1",
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.0.1",

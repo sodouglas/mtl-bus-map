@@ -1,0 +1,288 @@
+/**
+ * Builds the static half of the live Toronto page from TTC's published schedules.
+ *
+ * Surface routes MUST come from "Surface Routes and Schedules for BusTime": its
+ * trip IDs are the ones the live feed uses. The general TTC schedule (used by
+ * process-gtfs.ts) shares almost none of them. Rapid transit comes from the
+ * "Merged GTFS", which matches the live subway feed.
+ *
+ * Output (public/live/ttc/, gitignored):
+ *   network.json      routes + one simplified line per direction, for the city view
+ *   stops.json        every stop with the routes that serve it
+ *   routes/<id>.json  shapes, stop patterns and trip times for one route
+ */
+import JSZip from "jszip";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import type { Mode, NetworkFile, NetworkRoute, Pattern, RouteFile, ShapePoint, StopRow } from "../shared/liveTypes.ts";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const cacheDir = join(root, "scripts/.gtfs-cache/live");
+const outDir = join(root, "public/live/ttc");
+const CKAN = "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset";
+
+const SOURCES = [
+  {
+    file: "surface.zip",
+    url: `${CKAN}/bd4809dd-e289-4de8-bbde-c5c00dafbf4f/resource/28514055-d011-4ed7-8bb0-97961dfe2b66/download/surfacegtfs.zip`,
+    prefix: "",
+    keep: (_id: string, type: string) => type === "0" || type === "3",
+  },
+  {
+    file: "complete.zip",
+    url: `${CKAN}/b811ead4-6eaf-4adb-8408-d389fb5a069c/resource/c920e221-7a1c-488b-8c5b-6d8cd4e85eaf/download/completegtfs.zip`,
+    // Prefixed because the surface file also has routes "1" and "2" (shuttle buses).
+    prefix: "S",
+    keep: (id: string) => ["1", "2", "4", "5", "6"].includes(id),
+  },
+];
+
+function splitCsv(line: string): string[] {
+  if (!line.includes('"')) return line.split(",");
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (quoted && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else quoted = !quoted;
+    } else if (c === "," && !quoted) {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** stop_times.txt is over 500 MB, past V8's string limit, so files are streamed. */
+function eachRow(zip: JSZip, name: string, onRow: (get: (col: string) => string) => void): Promise<void> {
+  const file = zip.file(name);
+  if (!file) throw new Error(`${name} missing from GTFS zip`);
+  return new Promise((resolve, reject) => {
+    const decoder = new TextDecoder();
+    let rest = "";
+    let cols: Map<string, number> | null = null;
+    let row: string[] = [];
+    const get = (col: string) => row[cols!.get(col) ?? -1] ?? "";
+    const take = (raw: string) => {
+      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      if (!line) return;
+      if (!cols) {
+        cols = new Map(splitCsv(line.replace(/^\uFEFF/, "")).map((c, i) => [c, i]));
+        return;
+      }
+      row = splitCsv(line);
+      onRow(get);
+    };
+    file
+      .nodeStream()
+      .on("data", (chunk: Buffer) => {
+        const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+        rest = lines.pop()!;
+        for (const l of lines) take(l);
+      })
+      .on("end", () => {
+        take(rest);
+        resolve();
+      })
+      .on("error", reject);
+  });
+}
+
+async function download(url: string, file: string): Promise<JSZip> {
+  mkdirSync(cacheDir, { recursive: true });
+  const path = join(cacheDir, file);
+  if (!existsSync(path) || process.argv.includes("--fresh")) {
+    console.log(`  downloading ${file}`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    writeFileSync(path, Buffer.from(await res.arrayBuffer()));
+  }
+  return JSZip.loadAsync(readFileSync(path));
+}
+
+const seconds = (t: string) => {
+  const [h, m, s] = t.split(":").map(Number);
+  return h * 3600 + m * 60 + s;
+};
+
+/** Douglas-Peucker in metres; keeps each vertex's original distance along the line. */
+function simplify(pts: ShapePoint[], tolerance: number): ShapePoint[] {
+  if (pts.length < 3) return pts;
+  const kx = 111320 * Math.cos((pts[0][1] * Math.PI) / 180);
+  const ky = 111320;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const dx = (pts[b][0] - pts[a][0]) * kx;
+    const dy = (pts[b][1] - pts[a][1]) * ky;
+    const len2 = dx * dx + dy * dy;
+    let worst = 0;
+    let at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const px = (pts[i][0] - pts[a][0]) * kx;
+      const py = (pts[i][1] - pts[a][1]) * ky;
+      const t = len2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / len2)) : 0;
+      const d = Math.hypot(px - t * dx, py - t * dy);
+      if (d > worst) {
+        worst = d;
+        at = i;
+      }
+    }
+    if (worst > tolerance) {
+      keep[at] = 1;
+      stack.push([a, at], [at, b]);
+    }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+const network: NetworkFile = { generated: new Date().toISOString(), routes: [] };
+const stopRows = new Map<string, StopRow>();
+
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(join(outDir, "routes"), { recursive: true });
+
+for (const src of SOURCES) {
+  console.log(src.file);
+  const zip = await download(src.url, src.file);
+
+  const routes = new Map<string, NetworkRoute>();
+  await eachRow(zip, "routes.txt", (g) => {
+    const id = g("route_id");
+    const type = g("route_type");
+    if (!src.keep(id, type)) return;
+    const mode: Mode = src.prefix ? "subway" : type === "0" ? "streetcar" : "bus";
+    routes.set(id, { id: src.prefix + id, short: g("route_short_name"), name: g("route_long_name"), mode, color: `#${g("route_color") || "da251d"}`, lines: [] });
+  });
+
+  interface Trip { route: string; dir: number; head: string; shape: string }
+  const trips = new Map<string, Trip>();
+  const usedShapes = new Set<string>();
+  await eachRow(zip, "trips.txt", (g) => {
+    if (!routes.has(g("route_id"))) return;
+    trips.set(g("trip_id"), { route: g("route_id"), dir: Number(g("direction_id")) || 0, head: g("trip_headsign"), shape: g("shape_id") });
+    usedShapes.add(g("shape_id"));
+  });
+
+  const stops = new Map<string, { name: string; lon: number; lat: number }>();
+  await eachRow(zip, "stops.txt", (g) => {
+    stops.set(g("stop_id"), { name: g("stop_name"), lon: Number(g("stop_lon")), lat: Number(g("stop_lat")) });
+  });
+
+  const shapes = new Map<string, [number, ShapePoint][]>();
+  await eachRow(zip, "shapes.txt", (g) => {
+    const id = g("shape_id");
+    if (!usedShapes.has(id)) return;
+    if (!shapes.has(id)) shapes.set(id, []);
+    shapes.get(id)!.push([Number(g("shape_pt_sequence")), [Number(g("shape_pt_lon")), Number(g("shape_pt_lat")), Number(g("shape_dist_traveled"))]]);
+  });
+
+  // TTC publishes subway distances in kilometres and surface ones in metres, so
+  // scale every shape to its real length instead of trusting the unit.
+  const metresPerUnit = new Map<string, number>();
+  for (const [id, rows] of shapes) {
+    rows.sort((x, y) => x[0] - y[0]);
+    let real = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const [ax, ay] = rows[i - 1][1];
+      const [bx, by] = rows[i][1];
+      real += Math.hypot((bx - ax) * 111320 * Math.cos((ay * Math.PI) / 180), (by - ay) * 111320);
+    }
+    const k = real / (rows[rows.length - 1][1][2] || real);
+    metresPerUnit.set(id, k);
+    for (const [, p] of rows) p[2] *= k;
+  }
+
+  interface Build { file: RouteFile; shapeAt: Map<string, number>; patternAt: Map<string, number>; profileAt: Map<string, number>; uses: number[] }
+  const builds = new Map<string, Build>();
+  for (const [id, r] of routes) {
+    builds.set(id, {
+      file: { id: r.id, shapes: [], patterns: [], profiles: [], trips: {} },
+      shapeAt: new Map(), patternAt: new Map(), profileAt: new Map(), uses: [],
+    });
+  }
+
+  const index = <T>(at: Map<string, number>, list: T[], key: string, make: () => T): number => {
+    let i = at.get(key);
+    if (i === undefined) {
+      i = list.push(make()) - 1;
+      at.set(key, i);
+    }
+    return i;
+  };
+
+  type Call = [seq: number, stop: string, time: number, dist: number];
+  const finish = (tripId: string, calls: Call[]) => {
+    const trip = trips.get(tripId)!;
+    const b = builds.get(trip.route)!;
+    if (tripId in b.file.trips) throw new Error(`stop_times.txt is not grouped by trip (${tripId})`);
+    calls.sort((x, y) => x[0] - y[0]);
+    const start = calls[0][2];
+    const shape = index(b.shapeAt, b.file.shapes, trip.shape, () => {
+      const pts = (shapes.get(trip.shape) ?? []).map((p) => p[1]);
+      return simplify(pts, 2).map(([x, y, d]) => [+x.toFixed(6), +y.toFixed(6), Math.round(d)]);
+    });
+    const key = `${trip.shape}|${trip.dir}|${trip.head}|${calls.map((c) => `${c[0]}:${c[1]}`).join()}`;
+    const pattern = index(b.patternAt, b.file.patterns, key, (): Pattern => ({
+      shape, dir: trip.dir, head: trip.head,
+      stops: calls.map((c) => src.prefix + c[1]),
+      seqs: calls.map((c) => c[0]),
+      dist: calls.map((c) => Math.round(c[3] * (metresPerUnit.get(trip.shape) ?? 1))),
+    }));
+    b.uses[pattern] = (b.uses[pattern] ?? 0) + 1;
+    const offsets = calls.map((c) => c[2] - start);
+    const profile = index(b.profileAt, b.file.profiles, offsets.join(), () => offsets);
+    b.file.trips[tripId] = [pattern, profile, start];
+  };
+
+  let current = "";
+  let calls: Call[] = [];
+  await eachRow(zip, "stop_times.txt", (g) => {
+    const id = g("trip_id");
+    if (id !== current) {
+      if (calls.length) finish(current, calls);
+      current = id;
+      calls = [];
+    }
+    if (trips.has(id)) calls.push([Number(g("stop_sequence")), g("stop_id"), seconds(g("arrival_time")), Number(g("shape_dist_traveled"))]);
+  });
+  if (calls.length) finish(current, calls);
+
+  for (const [id, r] of routes) {
+    const b = builds.get(id)!;
+    if (!b.file.patterns.length) continue;
+    for (const dir of [0, 1]) {
+      let best = -1;
+      b.file.patterns.forEach((p, i) => {
+        if (p.dir === dir && (best < 0 || b.uses[i] > b.uses[best])) best = i;
+      });
+      if (best < 0) continue;
+      r.lines.push(simplify(b.file.shapes[b.file.patterns[best].shape], 8).map(([x, y]) => [+x.toFixed(5), +y.toFixed(5)]));
+    }
+    network.routes.push(r);
+    for (const p of b.file.patterns) {
+      for (const sid of p.stops) {
+        const s = stops.get(sid.slice(src.prefix.length));
+        if (!s) continue;
+        let row = stopRows.get(sid);
+        if (!row) stopRows.set(sid, (row = [sid, s.name, +s.lon.toFixed(6), +s.lat.toFixed(6), []]));
+        if (!row[4].includes(r.id)) row[4].push(r.id);
+      }
+    }
+    writeFileSync(join(outDir, "routes", `${r.id}.json`), JSON.stringify(b.file));
+  }
+  console.log(`  ${routes.size} routes, ${trips.size} trips`);
+}
+
+network.routes.sort((a, b) => a.short.localeCompare(b.short, "en", { numeric: true }));
+writeFileSync(join(outDir, "network.json"), JSON.stringify(network));
+writeFileSync(join(outDir, "stops.json"), JSON.stringify([...stopRows.values()]));
+console.log(`Wrote ${network.routes.length} routes and ${stopRows.size} stops to public/live/ttc`);

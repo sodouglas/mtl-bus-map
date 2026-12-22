@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import GtfsRealtimeBindings from "gtfs-realtime-bindings";
+import { TtcPoller, respond } from "./ttcPoller.ts";
+
+const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
+
+const feed = (timestamp: number) =>
+  new Uint8Array(FeedMessage.encode(
+    FeedMessage.fromObject({
+      header: { gtfsRealtimeVersion: "2.0", timestamp },
+      entity: [
+        { id: "1", vehicle: { trip: { tripId: "t1", routeId: "504" }, vehicle: { id: "4400" }, position: { latitude: 43.6, longitude: -79.4, bearing: 90 }, timestamp } },
+        { id: "2", vehicle: { vehicle: { id: "9999" }, position: { latitude: 43.6, longitude: -79.4 } } },
+      ],
+    }),
+  ).finish());
+
+function setup(reply: (now: number) => Response) {
+  const clock = { now: 1_000_000 };
+  const poller = new TtcPoller((async () => reply(clock.now)) as typeof fetch, () => clock.now);
+  return { clock, poller };
+}
+
+test("many visitors cost one upstream call", async () => {
+  const { poller } = setup((now) => new Response(feed(now)));
+  await Promise.all(Array.from({ length: 200 }, () => respond(poller, "/vehicles")));
+  await respond(poller, "/vehicles");
+  assert.equal(poller.calls, 1);
+});
+
+test("vehicles that aren't running a trip are dropped", async () => {
+  const { poller } = setup((now) => new Response(feed(now)));
+  const { body } = await respond(poller, "/vehicles");
+  assert.deepEqual(JSON.parse(body).rows.map((r: unknown[]) => r[0]), ["4400"]);
+});
+
+test("steady viewing stays at or below 3 calls a minute per feed", async () => {
+  const { clock, poller } = setup((now) => new Response(feed(now - 5)));
+  for (let s = 0; s < 3600; s += 5) {
+    clock.now += 5;
+    await respond(poller, "/vehicles");
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.ok(poller.calls <= 180 && poller.calls >= 90, String(poller.calls));
+});
+
+test("errors back off and stale data expires", async () => {
+  const { clock, poller } = setup(() => new Response("no", { status: 429 }));
+  for (let s = 0; s < 3600; s += 5) {
+    clock.now += 5;
+    assert.equal((await respond(poller, "/vehicles")).status, 503);
+  }
+  assert.ok(poller.calls <= 11, String(poller.calls));
+});
+
+test("unknown paths are 404 and never reach TTC", async () => {
+  const { poller } = setup((now) => new Response(feed(now)));
+  assert.equal((await respond(poller, "/route/../x")).status, 404);
+  assert.equal(poller.calls, 0);
+});

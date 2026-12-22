@@ -1,0 +1,14 @@
+name = "routely-live"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://routely.ca,https://www.routely.ca,https://sodouglas.github.io"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveFeed"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveFeed"]

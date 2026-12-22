@@ -25,7 +25,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run process-gtfs
+      - run: npm run process-live
+      - run: npm test
       - run: npm run build
+        env:
+          VITE_LIVE_API: ${{ vars.VITE_LIVE_API }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
