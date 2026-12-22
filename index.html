@@ -12,6 +12,12 @@
       (() => {
         let t = null;
         try { t = localStorage.getItem("routely-theme"); } catch { /* private mode */ }
+        if (t === "live") {
+          // Roughly where the sun is over both cities. The page works it out properly once it loads.
+          const d = Date.now() / 864e5, r = Math.PI / 180, dec = -23.44 * r * Math.cos((d + 10) * r * 360 / 365.24);
+          const alt = Math.asin(0.7 * Math.sin(dec) + 0.714 * Math.cos(dec) * -Math.cos((d % 1) * 2 * Math.PI - 76.5 * r)) / r;
+          t = alt > -3 ? "light" : "dark";
+        }
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
       })();
     </script>

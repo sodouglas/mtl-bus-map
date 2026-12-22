@@ -5,6 +5,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
 import { ink, NUMBERS } from "./badges";
 import { pieceGeometry, type Piece } from "./models";
+import type { Sky } from "./sky";
 
 const EARTH = 40075016.686;
 const mercX = (lon: number) => (180 + lon) / 360;
@@ -135,6 +136,10 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly model: THREE.Matrix4;
   /** Metres east and north of the city centre: small numbers, so the GPU keeps its precision. */
   private readonly local: (lon: number, lat: number) => [number, number];
+  private readonly ambient = new THREE.HemisphereLight(0xffffff, 0xb4b9c2);
+  private readonly sun = new THREE.DirectionalLight(0xffffff);
+  /** Clouds' shadows drifting over the ground, under everything else drawn here. */
+  private readonly clouds: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
   private readonly spot = new THREE.Vector4();
@@ -145,10 +150,37 @@ export class VehicleLayer implements CustomLayerInterface {
     const oy = mercY(lat0);
     this.local = (lon, lat) => [(mercX(lon) - ox) / unit, (oy - mercY(lat)) / unit];
     this.model = new THREE.Matrix4().makeTranslation(ox, oy, 0).scale(new THREE.Vector3(unit, -unit, unit));
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb4b9c2, 2.9));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.9);
-    sun.position.set(-0.6, -0.8, 1.4);
-    this.scene.add(sun);
+    this.scene.add(this.ambient, this.sun);
+
+    this.clouds = new THREE.Mesh(
+      new THREE.PlaneGeometry(160_000, 160_000),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { time: { value: 0 }, dark: { value: 0 } },
+        vertexShader: `
+          varying vec2 at;
+          void main() { at = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform float time; uniform float dark; varying vec2 at;
+          float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+          float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+          }
+          void main() {
+            vec2 p = (at - time * vec2(12.0, 5.0)) / 1700.0;
+            float n = noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.3 + noise(p * 4.3 + 19.0) * 0.15;
+            gl_FragColor = vec4(0.1, 0.13, 0.2, dark * smoothstep(0.47, 0.68, n));
+          }`,
+      }),
+    );
+    this.clouds.frustumCulled = false;
+    this.clouds.renderOrder = -2;
+    this.clouds.visible = false;
+    this.scene.add(this.clouds);
+    this.setSky(null);
 
     this.mesh = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), MAX_CARS);
     this.mesh.frustumCulled = false;
@@ -226,6 +258,26 @@ export class VehicleLayer implements CustomLayerInterface {
   onRemove(): void {
     this.renderer?.dispose();
     this.renderer = null;
+  }
+
+  /** Lights vehicles from where the sun really is. They dim at night, but never so far that they get lost. */
+  setSky(sky: Sky | null): void {
+    this.clouds.visible = !!sky?.shadows;
+    this.clouds.material.uniforms.dark.value = 0.2 * (sky?.shadows ?? 0);
+    if (!sky) {
+      this.ambient.intensity = 2.9;
+      this.sun.intensity = 1.9;
+      this.sun.color.set(0xffffff);
+      this.sun.position.set(-0.6, -0.8, 1.4);
+      return;
+    }
+    const { azimuth, altitude, power, color } = sky.sun;
+    const a = (azimuth * Math.PI) / 180;
+    this.ambient.intensity = 2.2 + 0.7 * power;
+    this.sun.intensity = 0.6 + 1.8 * power;
+    this.sun.color.set(color);
+    // Never lower than this, or roofs would go black.
+    this.sun.position.set(Math.sin(a), Math.cos(a), Math.tan((Math.max(28, altitude) * Math.PI) / 180));
   }
 
   setTrail(shape: ShapePoint[] | null, color: string): void {
@@ -365,6 +417,8 @@ export class VehicleLayer implements CustomLayerInterface {
     }
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = true;
+
+    if (this.clouds.visible) this.clouds.material.uniforms.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 3600;
 
     const u = this.ribbon.material.uniforms;
     if (this.trail) {

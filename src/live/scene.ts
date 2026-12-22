@@ -2,8 +2,9 @@
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Mode, NetworkRoute, VehicleRow } from "../../shared/liveTypes";
-import { mapStyle } from "./mapStyle";
+import { mapLight, mapStyle } from "./mapStyle";
 import type { Arrivals } from "./arrivals";
+import type { Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
@@ -114,6 +115,7 @@ export class Scene {
   private readonly layer: VehicleLayer;
   private readonly city: City;
   private theme: Theme;
+  private sky: Sky | null;
   private ready = false;
   private gone = false;
   private queue: (() => void)[] = [];
@@ -148,15 +150,17 @@ export class Scene {
   private readonly read = new Map<string, { at: number; coming: Arrivals[] }>();
   private timer = 0;
 
-  constructor(container: HTMLElement, city: City, theme: Theme) {
+  constructor(container: HTMLElement, city: City, theme: Theme, sky: Sky | null) {
     this.city = city;
     this.theme = theme;
+    this.sky = sky;
     this.layer = new VehicleLayer(city.centre);
+    this.layer.setSky(sky);
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
-      style: mapStyle(theme),
+      style: mapStyle(theme, sky),
       center: city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       ...CITY_ANGLE,
@@ -268,13 +272,18 @@ export class Scene {
   }
 
   /** Recolours the map where it stands, so the view and everything on it stay put. */
-  setTheme(theme: Theme): void {
+  setTheme(theme: Theme, sky: Sky | null): void {
     this.whenReady(() => {
-      if (theme === this.theme) return;
+      if (theme === this.theme && sky === this.sky) return;
+      const same = theme === this.theme;
       this.theme = theme;
-      for (const { id, paint } of mapStyle(theme).layers) {
+      this.sky = sky;
+      this.layer.setSky(sky);
+      this.map.setLight(mapLight(sky));
+      for (const { id, paint } of mapStyle(theme, sky).layers) {
         for (const [name, value] of Object.entries(paint ?? {})) if (name.endsWith("-color")) this.map.setPaintProperty(id, name as never, value as never);
       }
+      if (same) return;
       const look = LAYERS[theme];
       for (const id of ["network-bed", "focus-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
       for (const id of ["live-stop-names", "focus-stop-names", "station-names"]) {
