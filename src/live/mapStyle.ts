@@ -2,8 +2,8 @@ import type { StyleSpecification } from "maplibre-gl";
 import type { Theme } from "./theme";
 import regular from "@fontsource/geist/files/geist-latin-400-normal.woff2?url";
 import regularExt from "@fontsource/geist/files/geist-latin-ext-400-normal.woff2?url";
-import bold from "@fontsource/geist/files/geist-latin-700-normal.woff2?url";
-import boldExt from "@fontsource/geist/files/geist-latin-ext-700-normal.woff2?url";
+import semibold from "@fontsource/geist/files/geist-latin-600-normal.woff2?url";
+import semiboldExt from "@fontsource/geist/files/geist-latin-ext-600-normal.woff2?url";
 
 /** The panels' font for the map's own lettering. The second file has the letters beyond French and English. */
 const faces = (latin: string, ext: string) => [
@@ -27,7 +27,7 @@ export function mapStyle(theme: Theme): StyleSpecification {
     // No `glyphs` address: the browser draws any letter Geist lacks.
     "font-faces": {
       "Geist Regular": faces(regular, regularExt),
-      "Geist Bold": faces(bold, boldExt),
+      "Geist SemiBold": faces(semibold, semiboldExt),
     },
     sources: {
       omt: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
