@@ -6,8 +6,9 @@
  * process-gtfs.ts) shares almost none of them. Rapid transit comes from the
  * "Merged GTFS", which matches the live subway feed.
  *
- * STM: metro only. It has no live positions or predictions, so its files also say
- * which days each trip runs and the page works out what should be moving now.
+ * STM: the metro has no live positions or predictions, so its files also say which days
+ * each trip runs and the page works out what should be moving now. Buses are live, and
+ * their feed uses this schedule's trip IDs.
  *
  * Usage: npm run process-live [-- ttc|stm] [--fresh]
  *
@@ -34,6 +35,8 @@ interface Source {
   keep: (id: string, type: string) => boolean;
   /** Include the calendar, for routes with no live feed. */
   calendar?: boolean;
+  /** The schedule doesn't say how far along the line each stop is. */
+  measure?: boolean;
   tidy?: (name: string) => string;
 }
 
@@ -60,10 +63,21 @@ const STM: Source[] = [
     prefix: "S",
     keep: (_id, type) => type === "1",
     calendar: true,
+    measure: true,
     // "Station Longueuil-Université de Sherbrooke -Zone B" → the name on the wall.
     tidy: (name) => name.replace(/^(Station|Ligne \d+ -) /i, "").replace(/ -Zone \w+$/, ""),
   },
+  {
+    file: "stm.zip",
+    url: "https://www.stm.info/sites/default/files/gtfs/gtfs_stm.zip",
+    prefix: "",
+    keep: (_id, type) => type === "3",
+    measure: true,
+  },
 ];
+
+/** STM's bus signs only say which way they go. The page wants "West towards Station Atwater". */
+const COMPASS: Record<string, string> = { Nord: "North", Sud: "South", Est: "East", Ouest: "West" };
 
 function splitCsv(line: string): string[] {
   if (!line.includes('"')) return line.split(",");
@@ -140,10 +154,13 @@ async function fetchFile(url: string): Promise<Buffer> {
   }
 }
 
+const fresh = new Set<string>();
+
 async function download(url: string, file: string): Promise<JSZip> {
   mkdirSync(cacheDir, { recursive: true });
   const path = join(cacheDir, file);
-  if (!existsSync(path) || process.argv.includes("--fresh")) {
+  if (!existsSync(path) || (process.argv.includes("--fresh") && !fresh.has(file))) {
+    fresh.add(file);
     console.log(`  downloading ${file}`);
     writeFileSync(path, await fetchFile(url));
   }
@@ -303,7 +320,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
         return calls.map((c) => {
           const s = stops.get(c[1])!;
           const at = snap(b.file.shapes[shape], s.lon, s.lat, from);
-          if (at.off > 200) throw new Error(`${s.name} is ${Math.round(at.off)} m from its line`);
+          if (src.calendar && at.off > 200) throw new Error(`${s.name} is ${Math.round(at.off)} m from its line`);
           return (from = Math.round(at.d));
         });
       };
@@ -316,10 +333,10 @@ async function build(folder: string, sources: Source[]): Promise<void> {
         return Math.abs(at.d - d) > 150 && at.off < 100 ? Math.round(at.d) : d;
       };
       const pattern = index(b.patternAt, b.file.patterns, key, (): Pattern => ({
-        shape, dir: trip.dir, head: trip.head,
+        shape, dir: trip.dir, head: COMPASS[trip.head] ? `${COMPASS[trip.head]} towards ${stops.get(calls[calls.length - 1][1])!.name}` : trip.head,
         stops: calls.map((c) => src.prefix + (station.get(c[1]) ?? c[1])),
         seqs: calls.map((c) => c[0]),
-        dist: src.calendar ? measured() : calls.map((c) => given(c)),
+        dist: src.measure ? measured() : calls.map((c) => given(c)),
       }));
       b.uses[pattern] = (b.uses[pattern] ?? 0) + 1;
       const offsets = calls.map((c) => c[2] - start);

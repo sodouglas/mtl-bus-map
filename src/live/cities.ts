@@ -1,13 +1,16 @@
 export type Size = [cars: number, length: number, width: number, height: number];
 
+/** The metro in Montréal runs from its timetable. Everything else comes from a live feed. */
+export const isLive = (city: City, route: string) => city.live || !route.startsWith("S");
+
 /** What differs between the two cities. Everything else on the live page is shared. */
 export interface City {
   id: "toronto" | "montreal";
   name: string;
   agency: string;
-  /** Folder under public/live/. */
-  files: string;
-  /** False: nothing comes from a live feed, and the page must say so. */
+  /** Folder under public/live/, and the API's path. */
+  files: "ttc" | "stm";
+  /** Whether rapid transit has a live feed. If not, the page must say so. Buses always do. */
   live: boolean;
   /** Rapid transit routes, shown in the city view. */
   trains: string;
@@ -33,6 +36,6 @@ export const CITIES: Record<City["id"], City> = {
   montreal: {
     id: "montreal", name: "Montréal", agency: "STM", files: "stm", live: false, trains: "S1 S2 S4 S5",
     centre: [-73.645, 45.512], zoom: [11.4, 10.3], reach: 35_000, train: [9, 17, 2.5, 3.6],
-    credit: "Schedules: STM, CC BY 4.0",
+    credit: "Transit data: STM, CC BY 4.0",
   },
 };

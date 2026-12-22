@@ -54,18 +54,18 @@ export interface RouteFile {
   trips: Record<string, [pattern: number, profile: number, start: number, service?: number]>;
 }
 
-/** [vehicle id, route id, trip id, lon, lat, bearing, fix time, stop sequence] */
-export type VehicleRow = [string, string, string, number, number, number, number, number];
+/** [vehicle id, route id, trip id, lon, lat, bearing, fix time, stop sequence, how full (GTFS's own code), if sent] */
+export type VehicleRow = [string, string, string, number, number, number, number, number, number?];
 /** [stop sequence, predicted unix time] */
 export type Prediction = [number, number];
 /** [trip id, route id, vehicle id, predictions] */
 export type TripRow = [string, string, string, Prediction[]];
 
 /**
- * [kind, text, route ids, stop ids, start, end]. "closed" and "detour" are happening now,
- * "change" is planned, and "access" is a broken lift or escalator. Times are unix, end 0 is open.
+ * [kind, text, route ids, stop ids, start, end]. "closed", "delay" and "detour" are happening
+ * now, "change" is planned, and "access" is a broken lift or escalator. Times are unix, end 0 is open.
  */
-export type AlertRow = ["closed" | "detour" | "change" | "access", string, string[], string[], number, number];
+export type AlertRow = ["closed" | "delay" | "detour" | "change" | "access", string, string[], string[], number, number];
 
 /** `t` is when the agency generated the data (unix seconds), not when we fetched it. */
 export interface Snapshot<T> {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import { TtcPoller, respond } from "./ttcPoller.ts";
+import { Poller, TTC, respond, stm, type Agency } from "./poller.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -16,9 +16,9 @@ const feed = (timestamp: number) =>
     }),
   ).finish());
 
-function setup(reply: (now: number) => Response) {
+function setup(reply: (now: number) => Response, agency: Agency = TTC) {
   const clock = { now: 1_000_000 };
-  const poller = new TtcPoller((async () => reply(clock.now)) as typeof fetch, () => clock.now);
+  const poller = new Poller(agency, (async () => reply(clock.now)) as typeof fetch, () => clock.now);
   return { clock, poller };
 }
 
@@ -112,4 +112,41 @@ test("alerts keep what affects riders now, and use our ids for subway lines", as
     ["change", "Route change, due to construction", ["504"], []],
     ["access", "Bloor-Yonge: Escalator out of service", [], ["13863"]],
   ]);
+});
+
+test("STM's status says which metro lines aren't running normally", async () => {
+  const alert = (route: string, en: string, extra = {}) => ({ active_periods: { start: 1, end: null }, informed_entities: [{ route_short_name: route }], description_texts: [{ language: "fr", text: "fr" }, { language: "en", text: en }], ...extra });
+  const { poller } = setup((now) => Response.json({
+    header: { timestamp: now },
+    alerts: [
+      alert("1", "Service interrupted between Berri-UQAM and Papineau. <a href='x'>Details</a>"),
+      alert("2", "Normal m\u00e9tro service"),
+      alert("4", "Slowdown. Service will return to normal soon."),
+      alert("5", "Entrance closed", { informed_entities: [{ route_short_name: "5" }, { stop_code: "10240" }] }),
+      alert("24", "Detour until January"),
+      alert("55", "Over", { active_periods: { start: 1, end: 2 } }),
+    ],
+  }), stm("k"));
+  const { body } = await respond(poller, "/alerts");
+  assert.deepEqual(JSON.parse(body).rows.map((r: unknown[]) => r.slice(0, 3)), [
+    ["closed", "Service interrupted between Berri-UQAM and Papineau. Details", ["S1"]],
+    ["delay", "Slowdown. Service will return to normal soon.", ["S4"]],
+    ["change", "Detour until January", ["24"]],
+  ]);
+});
+
+test("without its key, STM is never called and the page is told so", async () => {
+  const { poller } = setup(() => new Response("no"), stm(undefined));
+  assert.equal((await respond(poller, "/vehicles")).status, 501);
+  assert.equal(poller.calls, 0);
+});
+
+test("STM stays well inside its daily limit", async () => {
+  const { clock, poller } = setup((now) => new Response(feed(now - 5)), stm("k"));
+  for (let s = 0; s < 3600; s += 5) {
+    clock.now += 5;
+    await Promise.all(["/vehicles", "/route/24"].map((p) => respond(poller, p)));
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.ok(poller.calls * 24 < 7000, String(poller.calls));
 });
