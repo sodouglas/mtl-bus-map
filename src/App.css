@@ -28,7 +28,7 @@ html,
 body,
 #root {
   height: 100%;
-  font-family: "Figtree", system-ui, "Segoe UI", sans-serif;
+  font-family: "Geist", system-ui, "Segoe UI", sans-serif;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
@@ -236,7 +236,7 @@ body,
   border-radius: 8px;
   box-shadow: var(--panel-shadow);
   color: var(--text-primary);
-  font-family: "Figtree", system-ui, "Segoe UI", sans-serif;
+  font-family: "Geist", system-ui, "Segoe UI", sans-serif;
   font-size: 13px;
   font-weight: 500;
   padding: 6px 12px;
@@ -576,7 +576,7 @@ body,
   border: none;
   background: none;
   color: var(--text-tertiary);
-  font-family: "Figtree", sans-serif;
+  font-family: "Geist", sans-serif;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -1472,7 +1472,7 @@ body,
   border-radius: 8px;
   box-shadow: var(--panel-shadow);
   color: var(--text-primary);
-  font-family: "Figtree", system-ui, "Segoe UI", sans-serif;
+  font-family: "Geist", system-ui, "Segoe UI", sans-serif;
   font-size: 12px;
   line-height: 1.4;
   padding: 6px 10px;
@@ -1505,7 +1505,7 @@ body,
   border-radius: 10px;
   box-shadow: var(--panel-shadow);
   color: var(--text-primary);
-  font-family: "Figtree", system-ui, "Segoe UI", sans-serif;
+  font-family: "Geist", system-ui, "Segoe UI", sans-serif;
   font-size: 16px;
   line-height: 1.4;
   padding: 8px 14px;

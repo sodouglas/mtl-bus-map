@@ -23,7 +23,7 @@
 }
 * { box-sizing: border-box; }
 html, body, #root, .live { height: 100%; margin: 0; }
-body { font-family: Figtree, system-ui, sans-serif; color: var(--ink); background: #b9bfc9; font-size: 15px; line-height: 1.4; overflow: hidden; }
+body { font-family: Geist, system-ui, sans-serif; color: var(--ink); background: #b9bfc9; font-size: 15px; line-height: 1.4; overflow: hidden; }
 @media (prefers-color-scheme: dark) { body { background: #24282f; } }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -191,7 +191,7 @@ input[type="search"]:hover { background: var(--press); }
 @media (max-width: 1180px) { .time > span, .status span { display: none; } }
 
 /* On the map */
-.tag { padding: 4px 11px; border-radius: 99px; background: rgb(18 21 26 / 0.94); color: #fff; font: 500 13.5px Figtree, system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+.tag { padding: 4px 11px; border-radius: 99px; background: rgb(18 21 26 / 0.94); color: #fff; font: 500 13.5px Geist, system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
 .tag b, .tag span { display: block; }
 .tag b { font-weight: 600; }
 .tag:has(b) { padding: 7px 13px; border-radius: 12px; }
@@ -221,14 +221,22 @@ input[type="search"]:hover { background: var(--press); }
   .panel { order: 2; flex: none; align-self: auto; max-height: 46%; margin: 0 -8px; padding: 16px 18px calc(16px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; }
   .time, .compass { display: none; }
   .dock { gap: 2px; }
-  .near { gap: 6px; padding: 0 12px 0 9px; }
-  .status { padding: 0 9px; font-size: 13px; }
+  .dock .icon { width: 34px; }
+  .near { gap: 6px; padding: 0 10px 0 8px; }
+  .status { padding: 0 7px; font-size: 13px; }
   .status i { margin-right: 6px; }
   .tag { max-width: 84vw; }
   .tag b, .tag span { overflow: hidden; text-overflow: ellipsis; }
   .hero { display: flex; align-items: baseline; gap: 12px; }
   .hero-time { font-size: 38px; white-space: nowrap; }
   .maplibregl-ctrl-bottom-right { bottom: auto !important; top: calc(60px + env(safe-area-inset-top)); }
+}
+/* Narrow phones: keep the whole bar on screen. */
+@media (max-width: 385px) {
+  .near svg { display: none; }
+  .near { padding: 0 10px; }
+  .status { padding: 0 5px; }
+  .dock .icon { width: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bar, .fold svg, .chevron { transition: none; }

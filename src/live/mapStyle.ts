@@ -1,4 +1,14 @@
 import type { StyleSpecification } from "maplibre-gl";
+import regular from "@fontsource/geist/files/geist-latin-400-normal.woff2?url";
+import regularExt from "@fontsource/geist/files/geist-latin-ext-400-normal.woff2?url";
+import bold from "@fontsource/geist/files/geist-latin-700-normal.woff2?url";
+import boldExt from "@fontsource/geist/files/geist-latin-ext-700-normal.woff2?url";
+
+/** The panels' font for the map's own lettering. The second file has the letters beyond French and English. */
+const faces = (latin: string, ext: string) => [
+  { url: new URL(ext, location.href).href, "unicode-range": ["U+0100-024F", "U+1E00-1EFF"] },
+  { url: new URL(latin, location.href).href, "unicode-range": ["U+0000-00FF", "U+0152-0153", "U+2000-206F", "U+2122"] },
+];
 
 /** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
 export function mapStyle(dark: boolean): StyleSpecification {
@@ -7,10 +17,14 @@ export function mapStyle(dark: boolean): StyleSpecification {
     : { ground: "#b9bfc9", water: "#98a9ba", park: "#a8b5aa", road: "#d2d7df", major: "#dde1e7", rail: "#a0a7b3", building: "#a9b0bc", text: "#545c69", halo: "#c6cbd4" };
   const width = (z12: number, z18: number) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, z12 / 3, 12, z12, 18, z18] as never;
   const src = { source: "omt" } as const;
-  const font = ["Noto Sans Regular"];
+  const font = ["Geist Regular"];
   return {
     version: 8,
-    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    // No `glyphs` address: the browser draws any letter Geist lacks.
+    "font-faces": {
+      "Geist Regular": faces(regular, regularExt),
+      "Geist Bold": faces(bold, boldExt),
+    },
     sources: {
       omt: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
     },
