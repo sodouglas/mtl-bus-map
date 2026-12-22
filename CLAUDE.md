@@ -31,10 +31,12 @@ A separate prototype page: live 3D TTC vehicles, and the STM metro run from its 
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
 - Montréal (`#/montreal/...`) has no live source: STM publishes no metro positions or predictions. `src/live/schedule.ts` works out which trips run now. Never present it as live. What differs per city is in `src/live/cities.ts`.
-- Schedule files expire (STM's runs to 2027-03-21), so rerun `process-live` and redeploy regularly.
+- Schedule files expire (STM's runs to 2027-03-21). `deploy.yml` refreshes routely.ca every Monday.
+
+The Worker deploys itself: Cloudflare Workers Builds runs `npm run build-live`, then `npx wrangler deploy`, on every push to main. Those two commands are set in the Cloudflare dashboard (routely-live → Settings → Builds), not in the repo. `wrangler.toml` must stay at the repo root. To deploy by hand:
 
 ```bash
-npm run deploy-live      # Schedules + build + Worker. Needs `npx wrangler login` once
+npm run deploy-live      # Same thing from your machine. Needs `npx wrangler login` once
 ```
 
 The Worker also serves `dist/`, so the live page works at `<worker address>/live.html` with no `VITE_LIVE_API`. That variable (a GitHub Actions variable, `https://<worker address>/api/ttc`) is only for the copy on routely.ca, whose origin must be in `ALLOWED_ORIGINS`.
@@ -98,7 +100,7 @@ The Worker also serves `dist/`, so the live page works at `<worker address>/live
 ## CI/CD
 
 Two GitHub Actions workflows:
-- `deploy.yml` — on push to main: runs `process-gtfs`, builds, deploys to GitHub Pages
+- `deploy.yml` — on push to main and every Monday: runs `process-gtfs`, builds, deploys to GitHub Pages
 - `refresh-gtfs.yml` — manual trigger: regenerates GTFS data and auto-commits if changed
 
 Vite base path is `/mtl-bus-map/` for GitHub Pages.

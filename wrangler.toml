@@ -1,11 +1,12 @@
+# At the repo root because Cloudflare's Git builds look for it there.
 name = "routely-live"
-main = "src/index.ts"
+main = "workers/live/src/index.ts"
 compatibility_date = "2026-12-01"
 
 # Also serves the built site, so the live page works at this Worker's own address
 # without touching routely.ca. Only paths with no matching file reach the code.
 [assets]
-directory = "../../dist"
+directory = "dist"
 
 [vars]
 ALLOWED_ORIGINS = "https://routely.ca,https://www.routely.ca,https://sodouglas.github.io"
