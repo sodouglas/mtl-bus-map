@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
-import type { City } from "./cities";
+import { isLive, type City } from "./cities";
 import { buildLive, type Live } from "./motion";
 import { scheduledLives } from "./schedule";
 
-const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/$/, "");
+/** The setting names TTC's path. STM's sits beside it. */
+const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/ttc\/?$/, "");
 const FILES = `${import.meta.env.BASE_URL}live`;
 
 export const ALERTS = "/alerts";
@@ -56,11 +57,13 @@ export function useNow(): number {
 export interface Feeds {
   data: Record<string, Snapshot<unknown>>;
   failing: boolean;
+  /** The server has no key for this agency, so nothing live is coming. */
+  missing: boolean;
 }
 
-/** Polls our own API (never TTC) while the tab is visible. `paths` is a space-separated list. */
-export function useFeeds(paths: string): Feeds {
-  const [feeds, setFeeds] = useState<Feeds>({ data: {}, failing: false });
+/** Polls our own API (never the agency) while the tab is visible. `paths` is a space-separated list. */
+export function useFeeds(city: City, paths: string): Feeds {
+  const [feeds, setFeeds] = useState<Feeds>({ data: {}, failing: false, missing: false });
 
   useEffect(() => {
     const abort = new AbortController();
@@ -74,11 +77,15 @@ export function useFeeds(paths: string): Feeds {
       }
       let wait = 20;
       try {
-        const res = await fetch(API + path, { signal: abort.signal });
+        const res = await fetch(`${API}/${city.files}${path}`, { signal: abort.signal });
+        if (res.status === 501) {
+          setFeeds((f) => ({ ...f, missing: true }));
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const snap = (await res.json()) as Snapshot<unknown>;
         if (abort.signal.aborted) return;
-        setFeeds((f) => ({ data: { ...f.data, [path]: snap }, failing: path === ALERTS ? f.failing : false }));
+        setFeeds((f) => ({ ...f, data: { ...f.data, [path]: snap }, failing: path === ALERTS ? f.failing : false }));
         // Ask again just after the next update is due.
         wait = path === ALERTS ? 60 : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
       } catch {
@@ -106,7 +113,7 @@ export function useFeeds(paths: string): Feeds {
       timers.forEach(clearTimeout);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [paths]);
+  }, [city, paths]);
 
   return feeds;
 }
@@ -130,14 +137,14 @@ export function useLives(city: City, ids: string, feeds: Feeds, now: number): { 
     };
   }, [city, ids]);
 
-  const tick = city.live ? 0 : Math.floor(now / 30) * 30;
+  const tick = ids.split(" ").every((id) => !id || isLive(city, id)) ? 0 : Math.floor(now / 30) * 30;
   return useMemo(() => {
     const lives = new Map<string, Live[]>();
     const vehicles = feeds.data["/vehicles"] as Snapshot<VehicleRow> | undefined;
     const fixes = new Map(vehicles?.rows.map((r) => [r[2], r]));
     const list = ids.split(" ").filter(Boolean);
     for (const id of list) {
-      if (!city.live) {
+      if (!isLive(city, id)) {
         if (files[id]) lives.set(id, scheduledLives(files[id], tick));
         continue;
       }

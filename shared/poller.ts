@@ -1,7 +1,7 @@
 /**
- * Reads TTC's live feeds once on behalf of every visitor.
+ * Reads an agency's live feeds once on behalf of every visitor.
  *
- * TTC regenerates bus and streetcar positions about every 30 s, so asking more
+ * TTC and STM regenerate bus and streetcar positions about every 30 s, so asking more
  * often gains nothing. Feeds are only fetched when somebody asks for them, never
  * twice at the same time, and errors back off instead of retrying in a loop.
  */
@@ -10,14 +10,43 @@ import type { AlertRow, Prediction, Snapshot, TripRow, VehicleRow } from "./live
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
-type FeedName = "vehicles" | "trips" | "subway" | "alerts";
+export type FeedName = "vehicles" | "trips" | "subway" | "alerts";
 
-const FEEDS: Record<FeedName, { url: string; every: number }> = {
-  vehicles: { url: "https://bustime.ttc.ca/gtfsrt/vehicles", every: 30 },
-  trips: { url: "https://bustime.ttc.ca/gtfsrt/trips", every: 60 },
-  subway: { url: "https://gtfsrt.ttc.ca/trips/subway?format=binary", every: 30 },
-  alerts: { url: "https://gtfsrt.ttc.ca/alerts/all?format=binary", every: 60 },
+export interface Agency {
+  name: string;
+  feeds: Partial<Record<FeedName, { url: string; every: number }>>;
+  headers?: Record<string, string>;
+  alerts: (bytes: Uint8Array) => Snapshot<AlertRow>;
+  /** Set when it needs a key that this server doesn't have. */
+  missingKey?: boolean;
+}
+
+export const TTC: Agency = {
+  name: "TTC",
+  feeds: {
+    vehicles: { url: "https://bustime.ttc.ca/gtfsrt/vehicles", every: 30 },
+    trips: { url: "https://bustime.ttc.ca/gtfsrt/trips", every: 60 },
+    subway: { url: "https://gtfsrt.ttc.ca/trips/subway?format=binary", every: 30 },
+    alerts: { url: "https://gtfsrt.ttc.ca/alerts/all?format=binary", every: 60 },
+  },
+  alerts: decodeAlerts,
 };
+
+/**
+ * Buses, and whether each metro line is running. STM publishes no metro positions.
+ * An account reportedly gets 10,000 requests a day; these intervals can't pass 5,100.
+ */
+export const stm = (key: string | undefined): Agency => ({
+  name: "STM",
+  feeds: {
+    vehicles: { url: "https://api.stm.info/pub/od/gtfs-rt/ic/v2/vehiclePositions", every: 30 },
+    trips: { url: "https://api.stm.info/pub/od/gtfs-rt/ic/v2/tripUpdates", every: 60 },
+    alerts: { url: "https://api.stm.info/pub/od/i3/v2/messages/etatservice", every: 120 },
+  },
+  headers: { apikey: key?.trim() ?? "" },
+  alerts: decodeStatus,
+  missingKey: !key?.trim(),
+});
 
 const MIN_SPACING = 20;
 const MAX_BACKOFF = 600;
@@ -42,11 +71,14 @@ function decodeVehicles(bytes: Uint8Array): Snapshot<VehicleRow> {
   for (const { vehicle: v } of feed.entity) {
     // Vehicles without a trip are deadheading or parked: not something to wait for.
     if (!v?.position || !v.trip?.tripId || !v.trip.routeId) continue;
-    rows.push([
+    const row: VehicleRow = [
       v.vehicle?.id ?? "", v.trip.routeId, v.trip.tripId,
       +v.position.longitude.toFixed(6), +v.position.latitude.toFixed(6),
       v.position.bearing ?? 0, Number(v.timestamp ?? feed.header.timestamp), v.currentStopSequence ?? 0,
-    ]);
+    ];
+    // Decoded messages answer 0 ("empty") for a field that was never sent.
+    if (Object.hasOwn(v, "occupancyStatus")) row.push(v.occupancyStatus as number);
+    rows.push(row);
   }
   return { t: Number(feed.header.timestamp), rows };
 }
@@ -93,7 +125,45 @@ function decodeAlerts(bytes: Uint8Array): Snapshot<AlertRow> {
   return { t: Number(feed.header.timestamp), rows };
 }
 
-export class TtcPoller {
+interface StmAlert {
+  active_periods?: Period | Period[];
+  informed_entities?: { route_short_name?: string; stop_code?: string }[];
+  header_texts?: StmText[];
+  description_texts?: StmText[];
+}
+type Period = { start?: number | null; end?: number | null };
+type StmText = { language?: string; text?: string };
+
+const NORMAL = /^(service normal du m[ée]tro|normal m[ée]tro service)\W*$/i;
+const STOPPED = /\b(interrupt|interromp|suspend|no (métro )?service|aucun service|stopped|arrêt de service)/i;
+const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+
+/** STM's service status is JSON, and lists a metro line even when all is well. */
+function decodeStatus(bytes: Uint8Array): Snapshot<AlertRow> {
+  const { header, alerts } = JSON.parse(new TextDecoder().decode(bytes)) as { header?: { timestamp?: number }; alerts?: StmAlert[] };
+  if (!Array.isArray(alerts)) throw new Error("unexpected service status");
+  const rows: AlertRow[] = [];
+  for (const a of alerts) {
+    const about = a.informed_entities ?? [];
+    // Those with a stop are about one entrance or a moved stop, not the line.
+    if (about.some((e) => e.stop_code)) continue;
+    const routes = [...new Set(about.flatMap((e) => (e.route_short_name ? [/^[1245]$/.test(e.route_short_name) ? `S${e.route_short_name}` : e.route_short_name] : [])))];
+    const says = (list: StmText[] | undefined, language: string) => plain(list?.find((t) => t.language === language)?.text ?? "");
+    const en = says(a.description_texts, "en") || says(a.header_texts, "en");
+    const fr = says(a.description_texts, "fr") || says(a.header_texts, "fr");
+    const text = en || fr;
+    if (!routes.length || !text || NORMAL.test(en) || NORMAL.test(fr)) continue;
+    const metro = routes.some((r) => r.startsWith("S"));
+    const kind = !metro ? "change" : STOPPED.test(text) ? "closed" : "delay";
+    for (const p of [a.active_periods ?? {}].flat()) rows.push([kind, text, routes, [], p.start ?? 0, p.end ?? 0]);
+  }
+  return { t: header?.timestamp ?? Math.floor(Date.now() / 1000), rows };
+}
+
+/** The agency can't be asked at all, as opposed to not answering right now. */
+class NoKey extends Error {}
+
+export class Poller {
   private vehicles = idle<VehicleRow>();
   private trips = idle<TripRow>();
   private subway = idle<TripRow>();
@@ -103,33 +173,40 @@ export class TtcPoller {
   private readonly get: typeof fetch;
   private readonly now: () => number;
 
-  constructor(get: typeof fetch = (...a) => fetch(...a), now: () => number = () => Date.now() / 1000) {
+  private readonly agency: Agency;
+
+  constructor(agency: Agency, get: typeof fetch = (...a) => fetch(...a), now: () => number = () => Date.now() / 1000) {
+    this.agency = agency;
     this.get = get;
     this.now = now;
   }
 
   private async read<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array) => Snapshot<T>): Promise<Snapshot<T>> {
+    const { name: agency, feeds, missingKey } = this.agency;
+    if (missingKey) throw new NoKey(`${agency} needs a key`);
     if (!state.pending && this.now() >= state.nextAt) {
       state.pending = this.refresh(name, state, decode).finally(() => {
         state.pending = null;
       });
     }
     // First visitor waits for data; later ones get what we have while it refreshes.
-    if (state.pending && (!state.data || this.now() - state.data.t > 2 * FEEDS[name].every)) await state.pending;
-    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`TTC ${name} feed unavailable`);
+    if (state.pending && (!state.data || this.now() - state.data.t > 2 * (feeds[name]?.every ?? 0))) await state.pending;
+    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable`);
     return state.data;
   }
 
   private async refresh<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array) => Snapshot<T>): Promise<void> {
-    const { url, every } = FEEDS[name];
+    const feed = this.agency.feeds[name];
+    if (!feed) return;
+    const { url, every } = feed;
     this.calls++;
     try {
-      const res = await this.get(url, { signal: AbortSignal.timeout(10_000) });
+      const res = await this.get(url, { headers: this.agency.headers, signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const fresh = decode(new Uint8Array(await res.arrayBuffer()));
       state.failures = 0;
       if (!fresh.rows.length) {
-        // TTC now and then sends a valid feed with nothing in it. Believe that only
+        // Agencies now and then send a valid feed with nothing in it. Believe that only
         // once the last good data is about to be too old to show, as when service has ended.
         if (!state.data?.rows.length || this.now() - state.data.t > MAX_AGE - 2 * every) state.data = fresh;
         state.nextAt = this.now() + Math.min(every, EMPTY_RETRY * 2 ** state.empties++);
@@ -137,12 +214,12 @@ export class TtcPoller {
       }
       state.empties = 0;
       state.data = fresh;
-      // Aim just after TTC's next expected update, not a full interval after ours.
+      // Aim just after the next expected update, not a full interval after ours.
       state.nextAt = Math.max(this.now() + Math.min(MIN_SPACING, every), state.data.t + every + 2);
     } catch (e) {
       state.failures++;
       state.nextAt = this.now() + Math.min(MAX_BACKOFF, every * 2 ** (state.failures - 1));
-      console.warn(`TTC ${name}: ${e instanceof Error ? e.message : e}`);
+      console.warn(`${this.agency.name} ${name}: ${e instanceof Error ? e.message : e}`);
     }
   }
 
@@ -157,7 +234,7 @@ export class TtcPoller {
     if (path === "/vehicles") return this.readVehicles();
     if (path === "/subway") return this.readTrips("S");
     if (path === "/alerts") {
-      const { t, rows } = await this.read("alerts", this.alerts, decodeAlerts);
+      const { t, rows } = await this.read("alerts", this.alerts, this.agency.alerts);
       const now = this.now();
       return { t, rows: rows.filter(([, , , , start, end]) => start <= now && (!end || end > now)) };
     }
@@ -171,11 +248,12 @@ export class TtcPoller {
 }
 
 /** Turns a request path into a JSON response; used by the Worker and the dev server. */
-export async function respond(poller: TtcPoller, path: string): Promise<{ status: number; body: string }> {
+export async function respond(poller: Poller, path: string): Promise<{ status: number; body: string }> {
   try {
     const data = await poller.handle(path);
     return data ? { status: 200, body: JSON.stringify(data) } : { status: 404, body: '{"error":"not found"}' };
   } catch (e) {
-    return { status: 503, body: JSON.stringify({ error: e instanceof Error ? e.message : "unavailable" }) };
+    // 501 tells the page to stop asking and leave this part out.
+    return { status: e instanceof NoKey ? 501 : 503, body: JSON.stringify({ error: e instanceof Error ? e.message : "unavailable" }) };
   }
 }

@@ -33,7 +33,7 @@ export type Camera = "watch" | "ride" | "free";
  * Whether early, late and bunched mean anything. TTC's subway trip IDs point at timetable
  * trips hours away from the real ones, so only buses and streetcars can be compared.
  */
-export const hasSchedule = (route: NetworkRoute, city: City) => city.live && route.mode !== "subway";
+export const hasSchedule = (route: NetworkRoute) => route.mode !== "subway";
 
 interface Mover {
   route: string;
@@ -329,7 +329,7 @@ export class Scene {
         return;
       }
       const shapes = focus.trip ? [focus.trip.shape] : [...new Set(focus.lives.map((v) => v.shape))];
-      this.source("focus").setData(lines(shapes.map((s) => line(s.map((p) => [p[0], p[1]]), { color: focus.route.color }))));
+      this.source("focus").setData(lines((shapes.length ? shapes.map((s) => s.map((p) => [p[0], p[1]])) : focus.route.lines).map((l) => line(l, { color: focus.route.color }))));
       this.drawGaps();
       this.layer.setTrail(focus.trip ? focus.trip.shape : null, focus.route.color);
       this.showPin(focus.stop);
@@ -350,7 +350,7 @@ export class Scene {
 
   private drawGaps(): void {
     const f = this.focus;
-    if (!f || f.trip || !hasSchedule(f.route, this.city)) {
+    if (!f || f.trip || !hasSchedule(f.route)) {
       void this.source("gaps").setData(lines([]));
       return;
     }
@@ -553,7 +553,7 @@ export class Scene {
         const mine = v === f.trip;
         // Not started: that vehicle may still be out on its previous trip.
         if (!mine && !v.started) continue;
-        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#7b8492") : hasSchedule(f.route, this.city) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 3.4 : f.trip ? 1.3 : 1.6, out);
+        this.place(f.route.id, v, this.eased(v, now, dt), f.route.mode, f.trip ? (mine ? f.route.color : "#7b8492") : hasSchedule(f.route) ? STATUS_COLOR[statusOf(v.late)] : f.route.color, mine ? 3.4 : f.trip ? 1.3 : 1.6, out);
       }
       if (f.trip) this.follow(f, f.trip, now, dt);
     } else {

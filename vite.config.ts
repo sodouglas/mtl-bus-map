@@ -1,19 +1,21 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { TtcPoller, respond } from "./shared/ttcPoller.ts";
+import { Poller, TTC, respond, stm } from "./shared/poller.ts";
 
-/** Serves /api/ttc/* in dev and preview with the same poller the Worker uses. */
+/** Serves /api/ttc/* and /api/stm/* in dev and preview with the same poller the Worker uses. */
 function liveApi(): Plugin {
-  const poller = new TtcPoller();
+  const pollers = { "/api/ttc": new Poller(TTC), "/api/stm": new Poller(stm(process.env.STM_API_KEY)) };
   type Server = { middlewares: { use(path: string, fn: (req: { url?: string }, res: import("node:http").ServerResponse) => void): void } };
   const mount = (server: Server) => {
-    server.middlewares.use("/api/ttc", (req, res) => {
-      void respond(poller, (req.url ?? "").split("?")[0]).then(({ status, body }) => {
-        res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(body);
+    for (const [path, poller] of Object.entries(pollers)) {
+      server.middlewares.use(path, (req, res) => {
+        void respond(poller, (req.url ?? "").split("?")[0]).then(({ status, body }) => {
+          res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(body);
+        });
       });
-    });
+    }
   };
   return { name: "live-api", configureServer: mount, configurePreviewServer: mount };
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { ink } from "./badges";
-import type { City } from "./cities";
+import { isLive, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
@@ -24,6 +24,8 @@ interface Shared {
   routeById: Map<string, NetworkRoute>;
   byStop: Map<string, Place>;
   alerts: AlertRow[];
+  /** This city's live feed isn't set up. */
+  missing: boolean;
   /** The view that Back returns to. Null when the page was opened on this one. */
   from: string | null;
 }
@@ -76,13 +78,13 @@ function Back({ parent, from, routeById, byStop }: Shared & { parent: View }) {
   );
 }
 
-const URGENT = (a: AlertRow) => a[0] === "closed" || a[0] === "detour";
+const URGENT = (a: AlertRow) => a[0] === "closed" || a[0] === "delay" || a[0] === "detour";
 
 /** Service alerts, worst first. Closed to one line until asked for, unless there is only one. */
 function Alerts({ list, routeById, now, showLines = false }: { list: AlertRow[]; routeById: Map<string, NetworkRoute>; now: number; showLines?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!list.length) return null;
-  const order: AlertRow[0][] = ["closed", "detour", "access", "change"];
+  const order: AlertRow[0][] = ["closed", "delay", "detour", "access", "change"];
   const sorted = [...list].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
   const routes = [...new Set(sorted.flatMap((a) => a[2]))].flatMap((id) => routeById.get(id) ?? []);
   const single = sorted.length === 1;
@@ -173,9 +175,9 @@ export function CityPanel(p: Shared & {
 
   return (
     <>
-      <h1 className="count">{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? "No trains are running right now" : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
-      {!p.city.live && <p className="note">From the {p.city.agency} timetable. It doesn't publish where its metro trains are, so delays and closures won't show here.</p>}
-      <input type="search" className="keep" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder={p.city.live ? "Your stop or route" : "Your station or line"} aria-label="Search for a stop or route" />
+      <h1 className="count">{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? `No trains are ${p.city.live ? "running" : "scheduled"} right now` : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
+      {!p.city.live && <p className="note">Metro trains follow the timetable, because {p.city.agency} doesn't publish where they are.{p.missing && " Live buses and service alerts aren't available right now."}</p>}
+      <input type="search" className="keep" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -193,10 +195,10 @@ export function CityPanel(p: Shared & {
         <>
           {nearby ? (
             <>
-              <h2>{p.city.live ? "Closest stops" : "Closest stations"}</h2>
+              <h2>Closest stops</h2>
               <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
             </>
-          ) : <button type="button" className="quiet" onClick={() => void p.locate("show").then(setMessage)}>{p.city.live ? "Show stops near me" : "Show stations near me"}</button>}
+          ) : <button type="button" className="quiet" onClick={() => void p.locate("show").then(setMessage)}>Show stops near me</button>}
           {message && <p className="note" role="status">{message}</p>}
           <Alerts list={urgent} routeById={p.routeById} now={p.now} showLines />
           <h2>Lines<span>Trains</span></h2>
@@ -205,7 +207,7 @@ export function CityPanel(p: Shared & {
               <li key={r.id}>
                 <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                   <Badge route={r} />
-                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) && <small className="closed">Part of the line is closed</small>}</span>
+                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) && <small className="closed">{p.city.live ? "Part of the line is closed" : "Service is interrupted"}</small>}</span>
                   <span className="row-side">{p.ready && onLine(r.id)}</span>
                 </button>
               </li>
@@ -225,11 +227,11 @@ export function CityPanel(p: Shared & {
           )}
         </>
       )}
-      {p.city.live && <div className="modes" role="group" aria-label="Show on the map">
-        {MODES.map(([m, label]) => (
+      {!p.missing && <div className="modes" role="group" aria-label="Show on the map">
+        {MODES.filter(([m]) => m !== "streetcar" || p.city.live).map(([m, label]) => (
           <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
             <i style={{ background: MODE_COLOR[m] }} aria-hidden />
-            {label} <b>{p.vehicles ? counts[m].toLocaleString("en-CA") : "–"}</b>
+            {label} <b>{p.vehicles || m === "subway" ? counts[m].toLocaleString("en-CA") : "–"}</b>
           </button>
         ))}
       </div>}
@@ -245,7 +247,9 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
     const some = p.all.find((v) => v.pattern.dir === dir);
     return some ? (compass(some.pattern.head) ? `${compass(some.pattern.head)}bound` : `To ${headed(some)}`) : `Direction ${dir + 1}`;
   };
-  const timed = hasSchedule(route, p.city);
+  const timed = hasSchedule(route);
+  const live = isLive(p.city, route.id);
+  const closed = p.alerts.some((a) => a[0] === "closed" && a[2].includes(route.id));
   const running = p.lives.filter((v) => v.started);
   const waiting = p.lives.length - running.length;
   const left = (v: Live) => v.shape[v.shape.length - 1][2] - distanceAt(v.knots, p.now);
@@ -264,7 +268,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
         ))}
       </div>
       <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
-      {!p.ready ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : "TTC isn't sending current predictions for this route, so we can't show its vehicles. It may still be running."}</p> : (
+      {!p.ready && !(live && p.missing) ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : !live ? (closed ? "Service is interrupted, so scheduled trains aren't shown." : "No trains are scheduled right now.") : p.missing ? `Live ${p.city.agency} buses aren't available right now.` : `${p.city.agency} isn't sending current predictions for this route, so we can't show its vehicles. It may still be running.`}</p> : (
         <>
           {timed && <p className="summary">
             {long || bunched ? (
@@ -293,7 +297,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
               );
             })}
           </ol>
-          {waiting > 0 && <p className="note">{p.city.live ? `${waiting} more waiting to leave the first stop.` : `${waiting} more leave in the next 45 min.`}</p>}
+          {waiting > 0 && <p className="note">{live ? `${waiting} more waiting to leave the first stop.` : `${waiting} more leave in the next 45 min.`}</p>}
         </>
       )}
     </>
@@ -304,6 +308,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
   const [message, setMessage] = useState<string | null>(null);
   const { place } = p;
   if (!place) return <p className="note">Loading stop…</p>;
+  const live = place.routes.some((id) => isLive(p.city, id));
 
   const groups = new Map<string, { route: NetworkRoute; head: string; next: { v: Live; time: number; stop: string }[] }>();
   for (const [id, list] of p.lives) {
@@ -334,7 +339,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
       <Alerts list={p.alerts.filter((a) => a[3].some((id) => place.platforms.includes(id)) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
-      {!p.ready ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">{p.city.live ? "Nothing is predicted here in the live feed right now." : "No trains are scheduled here in the next 45 minutes."}</p> : (
+      {!p.ready && !(live && p.missing) ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">{live && p.missing ? `Live ${p.city.agency} buses aren't available right now.` : live ? "Nothing is predicted here in the live feed right now." : "No trains are scheduled here in the next 45 minutes."}</p> : (
         <ul className="list arrivals">
           {sorted.map((g) => {
             const wait = g.next[0].time - p.now;
@@ -344,7 +349,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
                   <Badge route={g.route} />
                   <span className="row-main">
                     {g.head}
-                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : p.city.live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
+                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
                   </span>
                   <span className={`eta${walk !== null && walk > wait ? " eta--missed" : ""}`}>{due(wait)}</span>
                 </button>
@@ -356,6 +361,9 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
     </>
   );
 }
+
+/** GTFS codes for how full a vehicle is. */
+const FULL: Record<number, string> = { 0: "Almost empty", 1: "Many seats", 2: "Few seats", 3: "Standing room", 4: "Little standing room", 5: "Full", 6: "Not taking riders" };
 
 const SHOWN = 5;
 
@@ -378,7 +386,7 @@ export function TripPanel(p: Shared & {
   const [all, setAll] = useState(false);
   const { route, trip: v, stopId } = p;
   const stop = stopId ? p.byStop.get(stopId) : undefined;
-  if (!route || (!v && !p.ready)) return <p className="note">Finding your vehicle…</p>;
+  if (!route || (!v && !p.ready && !p.missing)) return <p className="note">Finding your vehicle…</p>;
 
   const back = <Back {...p} parent={p.chosen && stop ? { kind: "stop", stop: stop.id } : { kind: "route", route: route.id, dir: v?.pattern.dir ?? 0 }} />;
   const kind = KIND[route.mode];
@@ -387,7 +395,7 @@ export function TripPanel(p: Shared & {
       <>
         {back}
         <h1><Badge route={route} /> {route.name}</h1>
-        <p className="note">TTC isn't predicting this {kind}'s stops right now, so where it goes next isn't known. It may be on a detour.</p>
+        <p className="note">{p.city.agency} isn't predicting this {kind}'s stops right now, so where it goes next isn't known. It may be on a detour.</p>
         <dl className="facts">
           <div><dt>Vehicle</dt><dd>{p.row[0]}</dd></div>
           <div><dt>GPS</dt><dd>{Math.max(0, Math.round(p.now - p.row[6]))} s ago</dd></div>
@@ -398,7 +406,7 @@ export function TripPanel(p: Shared & {
       <>
         {back}
         <h1>This trip has ended</h1>
-        <p className="note">{p.city.live ? "It has left the live feed." : "It has reached its last station."} Go back to pick the next one.</p>
+        <p className="note">{isLive(p.city, route.id) ? "It has left the live feed." : "It has reached its last station."} Go back to pick the next one.</p>
       </>
     );
   }
@@ -493,9 +501,10 @@ export function TripPanel(p: Shared & {
         <div><dt>Trip</dt><dd>{name(0)} to {name(last)}</dd></div>
         <div><dt>Progress</dt><dd>{d.done} of {d.total} stops</dd></div>
         <div><dt>{v.scheduled ? "Due at the end" : "Reaches the end"}</dt><dd>{d.about ? "about " : ""}{clock(d.ends)}</dd></div>
-        {v.gpsAt && hasSchedule(route, p.city) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
+        {v.gpsAt && hasSchedule(route) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
         {train && <div><dt>Length</dt><dd>{route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
         {!train && v.vehicle && <div><dt>Vehicle</dt><dd>{v.vehicle}</dd></div>}
+        {p.row?.[8] !== undefined && FULL[p.row[8]] && <div><dt>On board</dt><dd>{FULL[p.row[8]]}</dd></div>}
         <div><dt>Position</dt><dd>{v.scheduled ? "From the timetable" : v.gpsAt ? `GPS, ${Math.max(0, Math.round(p.now - v.gpsAt))} s ago` : "Estimated"}</dd></div>
       </dl>
       {(d.ahead || d.behind) && <div className="neighbours">{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} ahead`, d.ahead)}{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} behind`, d.behind)}</div>}
@@ -505,7 +514,7 @@ export function TripPanel(p: Shared & {
           ? `This is where the timetable puts the train. ${p.city.agency} doesn't publish real positions, so a delay won't show here.`
           : v.gpsAt
           ? "Movement since its last GPS report is estimated."
-          : `${v.offRoute ? "Its GPS isn't on the route right now." : `TTC doesn't share GPS for this ${kind}.`} Its position is worked out from TTC's predicted arrivals.`}
+          : `${v.offRoute ? "Its GPS isn't on the route right now." : `${p.city.agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${p.city.agency}'s predicted arrivals.`}
       </p>
     </>
   );
