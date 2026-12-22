@@ -54,6 +54,12 @@ test("errors back off and stale data expires", async () => {
   assert.ok(poller.calls <= 11, String(poller.calls));
 });
 
+test("a failing feed says why, without repeating the agency's words", async () => {
+  const said = async (reply: () => Response) => (await respond(setup(reply).poller, "/vehicles")).body;
+  assert.equal(await said(() => new Response("Invalid key abc123", { status: 400 })), '{"error":"TTC vehicles feed unavailable: HTTP 400"}');
+  assert.match(await said(() => new Response("<html>")), /unreadable reply"}$/);
+});
+
 test("unknown paths are 404 and never reach TTC", async () => {
   const { poller } = setup((now) => new Response(feed(now)));
   assert.equal((await respond(poller, "/route/../x")).status, 404);

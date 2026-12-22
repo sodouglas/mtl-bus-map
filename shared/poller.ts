@@ -60,10 +60,12 @@ interface FeedState<T> {
   nextAt: number;
   failures: number;
   empties: number;
+  /** Why the last request failed. Never holds anything the agency sent back, only our own words or a status. */
+  why: string;
   pending: Promise<void> | null;
 }
 
-const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, empties: 0, pending: null });
+const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, empties: 0, why: "", pending: null });
 
 function decodeVehicles(bytes: Uint8Array): Snapshot<VehicleRow> {
   const feed = FeedMessage.decode(bytes);
@@ -191,7 +193,7 @@ export class Poller {
     }
     // First visitor waits for data; later ones get what we have while it refreshes.
     if (state.pending && (!state.data || this.now() - state.data.t > 2 * (feeds[name]?.every ?? 0))) await state.pending;
-    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable`);
+    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable${state.why && `: ${state.why}`}`);
     return state.data;
   }
 
@@ -200,11 +202,18 @@ export class Poller {
     if (!feed) return;
     const { url, every } = feed;
     this.calls++;
+    let stage = "no reply";
     try {
       const res = await this.get(url, { headers: this.agency.headers, signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const fresh = decode(new Uint8Array(await res.arrayBuffer()));
+      if (!res.ok) {
+        stage = `HTTP ${res.status}`;
+        throw new Error(stage);
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      stage = "unreadable reply";
+      const fresh = decode(bytes);
       state.failures = 0;
+      state.why = "";
       if (!fresh.rows.length) {
         // Agencies now and then send a valid feed with nothing in it. Believe that only
         // once the last good data is about to be too old to show, as when service has ended.
@@ -218,6 +227,7 @@ export class Poller {
       state.nextAt = Math.max(this.now() + Math.min(MIN_SPACING, every), state.data.t + every + 2);
     } catch (e) {
       state.failures++;
+      state.why = stage;
       state.nextAt = this.now() + Math.min(MAX_BACKOFF, every * 2 ** (state.failures - 1));
       console.warn(`${this.agency.name} ${name}: ${e instanceof Error ? e.message : e}`);
     }
