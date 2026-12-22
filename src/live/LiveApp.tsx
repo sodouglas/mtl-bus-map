@@ -9,7 +9,7 @@ import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } fro
 import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces, type Place } from "./stations";
-import { cameFrom, moved, recall, remember } from "./trail";
+import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
 
 const NO_ROUTES: NetworkRoute[] = [];
@@ -149,26 +149,49 @@ function CityApp({ city }: { city: City }) {
   const place = view.kind === "city" ? "city" : view.kind === "route" ? `route ${view.route}` : view.kind === "stop" ? `stop ${view.stop}` : `trip ${view.trip} ${view.stop ?? ""}`;
   const canPlace = view.kind === "city" || (view.kind === "route" ? !!route : view.kind === "stop" ? byStop.has(view.stop) : !!trip);
   const placed = useRef(false);
+  /** Closing by pressing the city's name: show all of it, not the part they left. */
+  const whole = useRef(false);
   const scroll = useRef(0);
   useEffect(() => {
     if (!scene || !canPlace) return;
     const first = !placed.current;
     placed.current = true;
     const look = recall();
-    if (look) {
+    const all = whole.current;
+    whole.current = false;
+    if (look && !all) {
       scroll.current = look.scroll;
       return scene.restore(look, first);
     }
     const [kind, id, chosen] = place.split(" ");
     // Only the first view frames the whole city. After that, stay where the rider is.
     if (kind === "city") {
-      if (first) scene.showCity();
-      else scene.letGo();
+      if (first || all) scene.showCity(first);
+      else scene.riseHere();
     }
     else if (kind === "route") scene.showRoute(routeById.get(id)!);
     else if (kind === "stop") scene.showStop(byStop.get(id)!);
     else scene.setCamera(chosen ? "watch" : "ride");
   }, [scene, place, canPlace, routeById, byStop]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (e.target instanceof HTMLInputElement) {
+        if (query) setQuery("");
+        else e.target.blur();
+      } else if (view.kind !== "city") close();
+      else return;
+      e.preventDefault();
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [view.kind, query]);
+
+  const seeAll = () => {
+    if (view.kind === "city") scene?.showCity();
+    else whole.current = close() || whole.current;
+  };
 
   const locate = useCallback<Locate>(
     (then) =>
@@ -226,11 +249,16 @@ function CityApp({ city }: { city: City }) {
         <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="26" height="26" />Routely</a>
         <div className="cities" role="group" aria-label="City">
           {Object.values(CITIES).map((c) => (
-            <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? scene?.showCity() : go({ kind: "city" }, c))}>{c.name}</button>
+            <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? seeAll() : go({ kind: "city" }, c))}>{c.name}</button>
           ))}
         </div>
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
+        {view.kind !== "city" && (
+          <button type="button" className="fold close" aria-label={`Close and return to ${city.name}`} title="Close (Esc)" onClick={close}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        )}
         <button type="button" className="fold" aria-expanded={!small} aria-label={small ? "Show all details" : "Show less"} title={small ? "Show all details" : "Show less"} onClick={() => setFolded(small ? null : page)}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 15 6-6 6 6" /></svg>
         </button>

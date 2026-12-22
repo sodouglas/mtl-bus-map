@@ -25,6 +25,12 @@ export function hashOf(view: View, city: City): string {
   return `#/${(city.id === "montreal" ? ["montreal", ...parts] : parts).map((p) => encodeURIComponent(p)).join("/")}`;
 }
 
+/** How many steps back the city panel is, for a view just opened from another. Null if it isn't behind. */
+export function stepsHome(hash: string, from: string, fromHome: number | null): number | null {
+  if (parseView(hash).kind === "city") return 0;
+  return fromHome === null || parseCity(hash) !== parseCity(from) ? null : fromHome + 1;
+}
+
 export function go(view: View, city: City = parseCity(location.hash)): void {
   location.hash = hashOf(view, city);
 }

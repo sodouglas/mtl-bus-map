@@ -65,6 +65,8 @@ const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22,
 /** Vehicles turn from their colour to their real paint between these multiples of their least width. */
 const REAL = [1.4, 1.9];
 const GLIDE = 30;
+/** How a city looks from above: tilted a little, turned to line up with its streets. */
+const CITY_ANGLE = { pitch: 35, bearing: -17 };
 /** Following: close enough to see a whole train, from behind and to one side. */
 const FOLLOW = { zoom: 16.7, pitch: 60, side: -32, fly: 2400 };
 /** From here in, a station's own street stops are far enough apart to name one by one. */
@@ -88,6 +90,8 @@ interface Drawn {
   glows: Glow[];
   bullets: Bullet[];
 }
+
+type MapLook = Omit<Look, "scroll" | "camera" | "followZoom">;
 
 export class Scene {
   onPick: (p: Pick) => void = () => undefined;
@@ -123,8 +127,8 @@ export class Scene {
   private chase: { lon: number; lat: number; bearing: number; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } | null = null;
   private landsAt: number | null = null;
   private followZoom = FOLLOW.zoom;
-  /** While the page itself is moving a free camera: where to, if that is a remembered look. */
-  private gliding: { to: Look | null } | null = null;
+  /** While the page itself is moving a free camera: how the map will look when it gets there. */
+  private gliding: { to: MapLook } | null = null;
   private readonly tag: maplibregl.Marker;
   private readonly hover: maplibregl.Marker;
   private readonly card: maplibregl.Marker;
@@ -147,8 +151,7 @@ export class Scene {
       style: mapStyle(dark.matches),
       center: city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
-      pitch: 35,
-      bearing: -17,
+      ...CITY_ANGLE,
       maxPitch: 72,
       minZoom: 9.5,
       attributionControl: false,
@@ -249,7 +252,7 @@ export class Scene {
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
-        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.35],
+        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
         "icon-image": "pill", "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
       paint: { "text-color": "#1c2026" },
@@ -444,22 +447,56 @@ export class Scene {
     this.glide({ ...cam, padding: none, pitch: opts.pitch, bearing: opts.bearing, duration: calm() ? 0 : 1600 });
   }
 
-  private glide(to: maplibregl.EaseToOptions, look: Look | null = null): void {
+  private glide(to: maplibregl.EaseToOptions): void {
+    const end = to.duration ? this.after(to) : null;
     this.map.easeTo(to);
-    if (!to.duration) return;
-    const mine = { to: look };
+    if (end) this.track(end);
+  }
+
+  /**
+   * Leaves a close-up: climbs before it crosses the map, so streets don't rush past sideways,
+   * then settles. Further takes longer.
+   */
+  private rise(to: maplibregl.EaseToOptions, instantly = false): void {
+    if (instantly || calm()) {
+      this.map.easeTo({ ...to, duration: 0 });
+      return;
+    }
+    const end = this.after(to);
+    const { lng, lat } = this.map.getCenter();
+    const far = metres(lng, lat, ...end.center) / 12_000 + Math.abs(end.zoom - this.map.getZoom()) / 12;
+    this.map.flyTo({ center: end.center, zoom: end.zoom, pitch: end.pitch, bearing: end.bearing, padding: end.padding, duration: 800 + 1000 * Math.min(1, far) });
+    this.track(end);
+  }
+
+  /** How the map would look after a move, found by making it and undoing it before anything is drawn. */
+  private after(to: maplibregl.EaseToOptions): MapLook {
+    this.map.stop();
+    const was = this.now();
+    this.map.easeTo({ ...to, duration: 0 });
+    const end = this.now();
+    this.map.jumpTo(was);
+    return end;
+  }
+
+  private now(): MapLook {
+    const { lng, lat } = this.map.getCenter();
+    const { top = 0, bottom = 0, left = 0, right = 0 } = this.map.getPadding();
+    return { center: [lng, lat], zoom: this.map.getZoom(), pitch: this.map.getPitch(), bearing: this.map.getBearing(), padding: { top, bottom, left, right } };
+  }
+
+  private track(end: MapLook): void {
+    const mine = { to: end };
     this.gliding = mine;
     void this.map.once("moveend", () => {
       if (this.gliding === mine) this.gliding = null;
     });
   }
 
-  /** How the map looks now. Null when it is part way through framing a view, which isn't worth keeping. */
-  look(): Omit<Look, "scroll"> | null {
-    if (this.camera === "free" && this.gliding) return this.gliding.to;
-    const { lng, lat } = this.map.getCenter();
-    const { top = 0, bottom = 0, left = 0, right = 0 } = this.map.getPadding();
-    return { center: [lng, lat], zoom: this.map.getZoom(), pitch: this.map.getPitch(), bearing: this.map.getBearing(), padding: { top, bottom, left, right }, camera: this.camera, followZoom: this.followZoom };
+  /** How the map looks now, or is about to if it is on its way somewhere. */
+  look(): Omit<Look, "scroll"> {
+    const map = this.camera === "free" && this.gliding ? this.gliding.to : this.now();
+    return { ...map, camera: this.camera, followZoom: this.followZoom };
   }
 
   /** Puts the map back as `look()` found it, following again if it was. */
@@ -468,14 +505,24 @@ export class Scene {
     this.followZoom = look.followZoom;
     if (look.camera !== "free") return;
     const { center, zoom, pitch, bearing, padding } = look;
-    this.glide({ center, zoom, pitch, bearing, padding, duration: instantly || calm() ? 0 : 1000 }, look);
+    this.rise({ center, zoom, pitch, bearing, padding }, instantly);
   }
 
-  showCity(): void {
+  showCity(instantly = false): void {
     this.setCamera("free");
     const phone = this.map.getContainer().clientWidth < 768;
     const { top, bottom } = this.padding();
-    this.glide({ center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], pitch: 35, bearing: -17, offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: calm() ? 0 : 1400 });
+    this.rise({ ...CITY_ANGLE, center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 } }, instantly);
+  }
+
+  /** Back to the city's usual angle above the same spot, when there is no earlier look to return to. */
+  riseHere(): void {
+    this.setCamera("free");
+    const { clientWidth: w, clientHeight: h } = this.map.getContainer();
+    const { top, bottom, left, right } = this.padding();
+    const offset: [number, number] = [(left - right) / 2, (top - bottom) / 2];
+    const center = this.map.unproject([w / 2 + offset[0], h / 2 + offset[1]]);
+    this.rise({ ...CITY_ANGLE, center, zoom: Math.min(this.map.getZoom(), 13.5), offset, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
   }
 
   showRoute(route: NetworkRoute): void {
