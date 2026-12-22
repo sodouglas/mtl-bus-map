@@ -121,14 +121,31 @@ function eachRow(zip: JSZip, name: string, onRow: (get: (col: string) => string)
   });
 }
 
+class Unreachable extends Error {}
+
+/** Agencies' sites refuse or drop a request now and then, so give each a few tries. */
+async function fetchFile(url: string): Promise<Buffer> {
+  for (let wait = 5; ; wait *= 3) {
+    let why: string;
+    try {
+      const res = await fetch(url);
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      why = `HTTP ${res.status}`;
+    } catch (e) {
+      why = e instanceof Error ? e.message : String(e);
+    }
+    if (wait > 45) throw new Unreachable(`${url}: ${why}`);
+    console.warn(`  ${why}, trying again in ${wait} s`);
+    await new Promise((done) => setTimeout(done, wait * 1000));
+  }
+}
+
 async function download(url: string, file: string): Promise<JSZip> {
   mkdirSync(cacheDir, { recursive: true });
   const path = join(cacheDir, file);
   if (!existsSync(path) || process.argv.includes("--fresh")) {
     console.log(`  downloading ${file}`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    writeFileSync(path, Buffer.from(await res.arrayBuffer()));
+    writeFileSync(path, await fetchFile(url));
   }
   return JSZip.loadAsync(readFileSync(path));
 }
@@ -361,6 +378,34 @@ async function build(folder: string, sources: Source[]): Promise<void> {
   console.log(`Wrote ${network.routes.length} routes and ${stopRows.size} stops to public/live/${folder}`);
 }
 
+/** Where the last good build is served. */
+const PUBLISHED = "https://routely-live.sodouglas.workers.dev/live";
+
+/** Copies the files already being served, so one agency's outage can't block a deploy. */
+async function reuse(folder: string): Promise<void> {
+  const outDir = join(root, "public/live", folder);
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(join(outDir, "routes"), { recursive: true });
+  const copy = async (path: string) => {
+    const file = await fetchFile(`${PUBLISHED}/${folder}/${path}`);
+    writeFileSync(join(outDir, path), file);
+    return file;
+  };
+  const network = JSON.parse((await copy("network.json")).toString()) as NetworkFile;
+  await copy("stops.json");
+  for (const r of network.routes) await copy(`routes/${r.id}.json`);
+  console.warn(`Reused the published ${folder} schedule from ${network.generated}`);
+}
+
 const only = process.argv.slice(2).find((a) => !a.startsWith("-"));
-if (!only || only === "ttc") await build("ttc", TTC);
-if (!only || only === "stm") await build("stm", STM);
+for (const [folder, sources] of [["ttc", TTC], ["stm", STM]] as const) {
+  if (only && only !== folder) continue;
+  try {
+    await build(folder, sources);
+  } catch (e) {
+    // Anything else is a bug or a changed format, and should stop the build.
+    if (!(e instanceof Unreachable)) throw e;
+    console.warn(e.message);
+    await reuse(folder);
+  }
+}
