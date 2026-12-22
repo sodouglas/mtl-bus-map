@@ -9,6 +9,7 @@ import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } fro
 import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces, type Place } from "./stations";
+import { swipeable } from "./swipe";
 import { useTheme, type Theme } from "./theme";
 import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
@@ -242,6 +243,13 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   // Folded to a card, for this page only: opening something else shows all of it.
   const [folded, setFolded] = useState<string | null>(null);
   const small = folded === page;
+  const swipe = useRef<ReturnType<typeof swipeable> | null>(null);
+  useEffect(() => {
+    if (!panel.current) return;
+    const s = swipeable(panel.current, (small) => setFolded(small ? page : null));
+    swipe.current = s;
+    return () => s.stop();
+  }, [page]);
 
   const error = network.error ?? stopFile.error;
   const shared = { city, from, now, me, routeById, byStop, alerts, missing: feeds.missing };
@@ -264,12 +272,13 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         </button>
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
+        <div className="grip" aria-hidden />
         {view.kind !== "city" && (
           <button type="button" className="fold close" aria-label={`Close and return to ${city.name}`} title="Close (Esc)" onClick={close}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         )}
-        <button type="button" className="fold" aria-expanded={!small} aria-label={small ? "Show all details" : "Show less"} title={small ? "Show all details" : "Show less"} onClick={() => setFolded(small ? null : page)}>
+        <button type="button" className="fold" aria-expanded={!small} aria-label={small ? "Show all details" : "Show less"} title={small ? "Show all details" : "Show less"} onClick={() => swipe.current?.toggle()}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 15 6-6 6 6" /></svg>
         </button>
         <div className="page" key={page} style={{ "--c": color } as React.CSSProperties}>

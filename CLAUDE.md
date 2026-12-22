@@ -46,7 +46,7 @@ The homepage: live 3D TTC vehicles, live STM buses, and the STM metro run from i
 - Map credits: always folded into the "i" until pressed, at the owner's request. OpenStreetMap wants its credit seen at least once, so the intro carries it (`note` in `LiveApp.tsx`). Keep both.
 - `src/live/details.ts` — facts about one vehicle (progress, arrival at the end, neighbours). Pure and tested. Train lengths per line are in `cities.ts`.
 - `/alerts` — TTC service alerts through the same poller. It is an extra: if it fails, the page must not say the live feed is down.
-- The panel folds to a small card; elements with the class `keep` stay visible. `Scene.covers` measures the panels so the camera frames the clear part of the map.
+- The panel folds to a small card; elements with the class `keep` stay visible. `Scene.covers` measures the panels so the camera frames the clear part of the map. On phones it also folds and opens with a swipe (`swipe.ts`), which sets the height, `transform` and `opacity` directly while the panel moves and tells React only where it ended.
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
 - Montréal (`#/montreal/...`): buses are live, the metro is not, because STM publishes no metro positions or predictions. `src/live/schedule.ts` works out which trains run now. Never present those as live. Ask `isLive(city, route)`; metro ids start with `S`. When STM reports a line interrupted, its scheduled trains are hidden. What differs per city is in `src/live/cities.ts`.
