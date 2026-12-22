@@ -6,7 +6,7 @@ import { ALERTS, arrivals, loadNetwork, loadStops, useFeeds, useLives, useLoaded
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
-import { AppearanceMenu } from "./Appearance";
+import { AppearanceButton } from "./Appearance";
 import { Dock } from "./Dock";
 import { Falling } from "./Falling";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
@@ -269,7 +269,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
             <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? seeAll() : go({ kind: "city" }, c))}>{c.name}</button>
           ))}
         </div>
-        <AppearanceMenu city={city} now={now} looks={looks} />
+        <AppearanceButton city={city} now={now} looks={looks} />
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
         <div className="grip" aria-hidden />

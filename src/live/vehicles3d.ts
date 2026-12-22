@@ -140,6 +140,11 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly sun = new THREE.DirectionalLight(0xffffff);
   /** Clouds' shadows drifting over the ground, under everything else drawn here. */
   private readonly clouds: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The sun's light spreading over the map from its side of the screen, and the sun itself when low. */
+  private readonly glare: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private sky: Sky | null = null;
+  /** The part of the map no panel covers, in CSS pixels. The sun sits on its edge. */
+  clear: () => { left: number; right: number; top: number; bottom: number } = () => ({ left: 0, top: 0, right: this.map!.getContainer().clientWidth, bottom: this.map!.getContainer().clientHeight });
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
   private readonly spot = new THREE.Vector4();
@@ -176,6 +181,35 @@ export class VehicleLayer implements CustomLayerInterface {
           }`,
       }),
     );
+    // The far corner of the depth range, so vehicles stay in front of it.
+    this.glare = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { at: { value: new THREE.Vector2() }, span: { value: 1 }, size: { value: 1 }, disc: { value: 0 }, stops: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) } },
+        vertexShader: "void main() { gl_Position = vec4(position.xy, 0.9999, 1.0); }",
+        fragmentShader: `
+          uniform vec2 at; uniform float span; uniform float size; uniform float disc; uniform vec4 stops[4];
+          void main() {
+            float px = distance(gl_FragCoord.xy, at);
+            float d = px / span;
+            vec4 c = mix(stops[0], stops[1], smoothstep(0.0, 0.3, d));
+            c = mix(c, stops[2], smoothstep(0.22, 0.68, d));
+            c = mix(c, stops[3], smoothstep(0.55, 1.1, d));
+            float halo = disc * 0.85 * exp(-max(0.0, px - size) / (size * 1.3));
+            c = mix(c, vec4(1.0, 0.86, 0.52, 1.0), halo);
+            c = mix(c, vec4(1.0, 0.97, 0.84, 1.0), disc * (1.0 - smoothstep(size - 1.5, size + 1.5, px)));
+            // A trace of noise, or wide gradients show bands.
+            float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+            gl_FragColor = vec4(c.rgb + grain / 160.0, c.a);
+          }`,
+      }),
+    );
+    this.glare.frustumCulled = false;
+    this.glare.renderOrder = -3;
+    this.glare.visible = false;
+    this.scene.add(this.glare);
     this.clouds.frustumCulled = false;
     this.clouds.renderOrder = -2;
     this.clouds.visible = false;
@@ -262,6 +296,10 @@ export class VehicleLayer implements CustomLayerInterface {
 
   /** Lights vehicles from where the sun really is. They dim at night, but never so far that they get lost. */
   setSky(sky: Sky | null): void {
+    this.sky = sky;
+    this.glare.visible = !!sky && sky.glow.some((s) => s[3] > 0.01);
+    sky?.glow.forEach((s, i) => (this.glare.material.uniforms.stops.value as THREE.Vector4[])[i].set(...s));
+    this.glare.material.uniforms.disc.value = sky?.disc ?? 0;
     this.clouds.visible = !!sky?.shadows;
     this.clouds.material.uniforms.dark.value = 0.2 * (sky?.shadows ?? 0);
     if (!sky) {
@@ -278,6 +316,23 @@ export class VehicleLayer implements CustomLayerInterface {
     this.sun.color.set(color);
     // Never lower than this, or roofs would go black.
     this.sun.position.set(Math.sin(a), Math.cos(a), Math.tan((Math.max(28, altitude) * Math.PI) / 180));
+  }
+
+  /** Puts the sun on the edge of the clear map, in its true direction however the map is turned. */
+  private placeSun(map: MapLibreMap, sky: Sky): void {
+    const { left, right, top, bottom } = this.clear();
+    const turn = ((sky.sun.azimuth - map.getBearing()) * Math.PI) / 180;
+    const x = Math.sin(turn);
+    const y = -Math.cos(turn) * Math.cos((map.getPitch() * Math.PI) / 180);
+    const [w, h] = [(right - left) / 2, (bottom - top) / 2];
+    // Set, it sinks past the edge and leaves its glow.
+    const out = Math.min(w / Math.max(1e-6, Math.abs(x)), h / Math.max(1e-6, Math.abs(y))) * (0.88 + 0.07 * Math.max(0, 1 - Math.max(-6, sky.sun.altitude)));
+    const canvas = map.getCanvas();
+    const k = canvas.width / canvas.clientWidth;
+    const u = this.glare.material.uniforms;
+    (u.at.value as THREE.Vector2).set((left + w + x * out) * k, canvas.height - (top + h + y * out) * k);
+    u.span.value = 1.05 * Math.hypot(right - left, bottom - top) * k;
+    u.size.value = Math.max(20, Math.min(w, h) * 0.13) * k;
   }
 
   setTrail(shape: ShapePoint[] | null, color: string): void {
@@ -418,6 +473,7 @@ export class VehicleLayer implements CustomLayerInterface {
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = true;
 
+    if (this.sky && this.glare.visible) this.placeSun(this.map, this.sky);
     if (this.clouds.visible) this.clouds.material.uniforms.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 3600;
 
     const u = this.ribbon.material.uniforms;

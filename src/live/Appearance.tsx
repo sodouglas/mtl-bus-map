@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { City } from "./cities";
 import { isDay, nextTurn, sunAt, type Weather } from "./sky";
 import type { Appearance, Looks } from "./theme";
@@ -26,62 +26,35 @@ function skyIcon(altitude: number, w: Weather | null): ReactNode {
   return !isDay({ altitude, azimuth: 0 }) ? MOON : altitude < 5 ? LOW : SUN;
 }
 
-/** The button in the top bar, and its choice of live, light or dark. */
-export function AppearanceMenu({ city, now, looks: { appearance, choose, weather } }: { city: City; now: number; looks: Looks }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+const NEXT: Record<Appearance, Appearance> = { light: "dark", dark: "live", live: "light" };
+const NAME: Record<Appearance, string> = { light: "Light", dark: "Dark", live: "Live sky" };
 
+/** The button in the top bar. Each press moves on: light, dark, live sky. A note says what you got, then goes. */
+export function AppearanceButton({ city, now, looks: { appearance, choose, weather } }: { city: City; now: number; looks: Looks }) {
+  const [pressed, setPressed] = useState(0);
   useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => !box.current?.contains(e.target as Node) && setOpen(false);
-    // Before the page's own Escape, which would close the view behind.
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener("pointerdown", away, true);
-    addEventListener("focusin", away);
-    addEventListener("keydown", key, true);
-    return () => {
-      removeEventListener("pointerdown", away, true);
-      removeEventListener("focusin", away);
-      removeEventListener("keydown", key, true);
-    };
-  }, [open]);
+    if (!pressed) return;
+    const id = setTimeout(() => setPressed(0), 5000);
+    return () => clearTimeout(id);
+  }, [pressed]);
 
   const live = appearance === "live";
   const { altitude } = sunAt(now * 1000, city.centre);
-  const icon = skyIcon(altitude, weather);
-  const turn = open && live ? nextTurn(now * 1000, city.centre) : null;
-  // −0 reads as a mistake.
-  const degrees = weather && `${Math.round(weather.temperature) || 0}°C`.replace("-", "−");
-
-  const option = (value: Appearance, name: string, picture: ReactNode, detail?: ReactNode) => (
-    <button type="button" className="row" aria-pressed={appearance === value} onClick={() => choose(value)}>
-      <Icon>{picture}</Icon>
-      <span className="row-main">{name}{detail && <small>{detail}</small>}</span>
-      {appearance === value && <Icon><path d="m5 12.5 4.5 4.5L19 7.5" /></Icon>}
-    </button>
-  );
+  let detail = "";
+  if (live && pressed) {
+    const turn = nextTurn(now * 1000, city.centre);
+    // −0 reads as a mistake.
+    const sky = weather ? `${weather.name}, ${`${Math.round(weather.temperature) || 0}°C`.replace("-", "−")}` : `Sun over ${city.name}`;
+    detail = `${sky} · ${turn.rises ? "Sunrise" : "Sunset"} ${clock.format(turn.ms)}`;
+  }
+  const label = `Appearance: ${NAME[appearance]}. Switch to ${NAME[NEXT[appearance]]}`;
 
   return (
-    <div className="looks" ref={box}>
-      <button type="button" className="theme" ref={button} aria-expanded={open} aria-label="Appearance" title="Appearance" onClick={() => setOpen(!open)}>
-        <Icon>{live ? icon : appearance === "light" ? SUN : MOON}</Icon>
+    <div className="looks">
+      <button type="button" className="theme" aria-label={label} title={label} onClick={() => { choose(NEXT[appearance]); setPressed(pressed + 1); }}>
+        <Icon>{live ? skyIcon(altitude, weather) : appearance === "light" ? SUN : MOON}</Icon>
       </button>
-      {open && (
-        <div className="looks-menu" role="group" aria-label="Appearance">
-          {option("live", "Live sky", live ? icon : LOW, turn
-            ? <>{weather && `${weather.name}, ${degrees} · `}{turn.rises ? "Sunrise" : "Sunset"} {clock.format(turn.ms)}</>
-            : `Follows the sun and weather in ${city.name}`)}
-          {option("light", "Light", SUN)}
-          {option("dark", "Dark", MOON)}
-          {live && <p>{weather ? <>Observed at {clock.format(weather.observed)} Data source: <a href="https://eccc-msc.github.io/open-data/licence/readme_en/" target="_blank" rel="noreferrer">Environment and Climate Change Canada</a></> : "No weather right now, so only the time of day shows."}</p>}
-        </div>
-      )}
+      <p className="looks-note" role="status">{pressed > 0 && <><b>{NAME[appearance]}</b>{detail && <span>{detail}</span>}</>}</p>
     </div>
   );
 }

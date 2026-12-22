@@ -74,6 +74,7 @@ export function conditionOf(text: string): Omit<Weather, "temperature" | "observ
 }
 
 type Rgb = [number, number, number];
+type Rgba = [number, number, number, number];
 
 export interface Sky {
   theme: Theme;
@@ -87,26 +88,47 @@ export interface Sky {
   white: number;
   /** Where the light on buildings and vehicles comes from. `power` is 1 for a clear noon. */
   sun: { azimuth: number; altitude: number; power: number; color: string };
+  /** The light spreading over the ground from the sun's side: colours from the sun outwards, red, green, blue and strength. */
+  glow: Rgba[];
+  /** 0 to 1: how clearly the sun itself shows at the edge of the map. Only while it is low. */
+  disc: number;
+  /** 0 to 1: how dark buildings' shadows are. */
+  cast: number;
   /** 0 to 1: how dark the clouds' shadows on the ground are. */
   shadows: number;
   rain: number;
   snow: number;
 }
 
+const parse = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
 /** The wash at each height of the sun. The page turns from dark to light between them, so lettering never sits on a mid grey. */
-const NIGHT: [number, Rgb][] = [[-16, [1.1, 1.18, 1.46]], [-9, [1.25, 1.28, 1.72]], [-3, [1.85, 1.62, 2.1]]];
-const DAYTIME: [number, Rgb][] = [[-3, [0.86, 0.78, 0.8]], [1, [0.97, 0.87, 0.79]], [7, [1.02, 0.965, 0.88]], [16, [1.045, 1.035, 1.01]]];
+const NIGHT: [number, Rgb[]][] = [[-16, [[1.1, 1.18, 1.46]]], [-9, [[1.25, 1.28, 1.72]]], [-3, [[1.85, 1.62, 2.1]]]];
+const DAYTIME: [number, Rgb[]][] = [[-3, [[0.86, 0.8, 0.97]]], [1, [[1.0, 0.92, 1.05]]], [7, [[1.05, 0.99, 1.04]]], [16, [[1.045, 1.035, 1.01]]]];
 const DUSK = -3;
 
-function washAt(keys: [number, Rgb][], altitude: number): Rgb {
+/** The sun's glow at each height, from the sun outwards. It carries the colours of a sunset, so the ground needs no tint. */
+const g = (hex: string, strength: number): Rgba => [...(parse(hex).map((c) => c / 255) as Rgb), strength];
+const GLOW_NIGHT: [number, Rgba[]][] = [
+  [-10, [g("#3c3f78", 0), g("#3c3f78", 0), g("#1d2340", 0), g("#1d2340", 0)]],
+  [-6, [g("#d0647a", 0.5), g("#7d4a8c", 0.36), g("#3c3f78", 0.2), g("#1d2340", 0.1)]],
+  [-3, [g("#ff9a5c", 0.8), g("#e0607a", 0.55), g("#74509a", 0.4), g("#2a3160", 0.3)]],
+];
+const GLOW_DAY: [number, Rgba[]][] = [
+  [-3, [g("#ffab5e", 0.84), g("#f57c74", 0.55), g("#b088c4", 0.42), g("#7f93c8", 0.4)]],
+  [0, [g("#ffcb6b", 0.88), g("#ff9463", 0.56), g("#ea94ae", 0.4), g("#93a6dc", 0.38)]],
+  [6, [g("#ffdc8c", 0.78), g("#ffb08f", 0.36), g("#f7b9cc", 0.26), g("#a5bdf2", 0.32)]],
+  [16, [g("#fff2c8", 0.55), g("#fff1d6", 0.25), g("#ffffff", 0), g("#cfdef2", 0.12)]],
+];
+
+function between<T extends number[]>(keys: [number, T[]][], altitude: number): T[] {
   const i = keys.findIndex(([a]) => altitude <= a);
   if (i === 0) return keys[0][1];
   if (i < 0) return keys[keys.length - 1][1];
   const [[a, from], [b, to]] = [keys[i - 1], keys[i]];
-  return from.map((c, k) => mix(c, to[k], (altitude - a) / (b - a))) as Rgb;
+  return from.map((stop, k) => stop.map((c, j) => mix(c, to[k][j], (altitude - a) / (b - a))) as T);
 }
 
 export const isDay = (sun: Sun) => sun.altitude > DUSK;
@@ -118,7 +140,7 @@ export function skyOf(sun: Sun, weather: Weather | null): Sky {
   const { rain, snow, fog, cloud: cover } = weather ?? { rain: 0, snow: 0, fog: 0, cloud: 0 };
   // Cloud takes the colour out of the light, and some of the light with it.
   const grey = cover ** 1.5;
-  const clear = washAt(day ? DAYTIME : NIGHT, altitude);
+  const [clear] = between(day ? DAYTIME : NIGHT, altitude);
   const level = (clear[0] + clear[1] + clear[2]) / 3;
   const dim = 1 - (day ? 0.1 * grey + 0.07 * rain : 0.05 * grey);
   const cool: Rgb = [0.985, 1, 1.025];
@@ -136,15 +158,23 @@ export function skyOf(sun: Sun, weather: Weather | null): Sky {
       azimuth,
       altitude,
       power: (day ? 0.45 + 0.55 * height : 0.3) * (1 - 0.45 * grey),
-      color: `rgb(${255} ${Math.round(255 - 60 * low)} ${Math.round(255 - 130 * low)})`,
+      color: `rgb(${255} ${Math.round(255 - 32 * low)} ${Math.round(255 - 36 * low)})`,
     },
+    glow: between(day ? GLOW_DAY : GLOW_NIGHT, altitude).map(([r, gr, b, s]) => [r, gr, b, s * (1 - 0.92 * grey)]),
+    disc: clamp(altitude + 1.8) * clamp((10 - altitude) / 3) * clamp(1 - 1.3 * grey),
+    cast: clamp((altitude + 0.8) / 4) * clamp(1 - 1.2 * grey),
     shadows: day ? clamp(4 * cover * (1 - cover)) * clamp((altitude + 1) / 8) : 0,
     rain,
     snow,
   };
 }
 
-const parse = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+/** Which way a building's shadow falls and how far, in metres east and north for each metre of height. */
+export function shadowOf({ azimuth, altitude }: Sun): [number, number] {
+  const a = azimuth * RAD;
+  const long = 1 / Math.tan(Math.max(1, altitude) * RAD);
+  return [-Math.sin(a) * long, -Math.cos(a) * long];
+}
 
 /** One of the theme's map colours as it looks under this sky. `ground` is the colour that fog fades it into. */
 export function under(sky: Sky, hex: string, ground: string): string {
@@ -155,4 +185,22 @@ export function under(sky: Sky, hex: string, ground: string): string {
     return Math.max(0, Math.min(255, Math.round(v)));
   });
   return `#${out.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The outline around a set of points, closed: what a building and the tip of its shadow cover together. */
+export function hull(points: number[][]): number[][] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: number[][]) => {
+    const out: number[][] = [];
+    for (const p of list) {
+      for (let n = out.length; n > 1; n = out.length) {
+        const [a, b] = [out[n - 2], out[n - 1]];
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break;
+        out.pop();
+      }
+      out.push(p);
+    }
+    return out;
+  };
+  return [...half(sorted).slice(0, -1), ...half(sorted.reverse())];
 }

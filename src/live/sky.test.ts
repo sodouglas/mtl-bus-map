@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CITIES } from "./cities.ts";
-import { conditionOf, nextTurn, skyOf, sunAt, under, type Weather } from "./sky.ts";
+import { conditionOf, hull, nextTurn, shadowOf, skyOf, sunAt, under, type Weather } from "./sky.ts";
 
 const toronto = CITIES.toronto.centre;
 const near = (a: number, b: number, by: number) => assert.ok(Math.abs(a - b) <= by, `${a} is not within ${by} of ${b}`);
@@ -68,4 +68,18 @@ test("clouds dim the day, and only broken cloud casts shadows", () => {
   assert.equal(skyOf(noon, weather("Cloudy")).shadows, 0);
   assert.equal(skyOf(noon, weather("Partly Cloudy")).shadows, 1);
   assert.equal(skyOf({ altitude: -20, azimuth: 0 }, weather("Partly Cloudy")).shadows, 0);
+});
+
+test("shadows fall away from the sun, longer as it sinks", () => {
+  const [east, north] = shadowOf({ azimuth: 236, altitude: 10 });
+  assert.ok(east > 0 && north > 0, "a south-west sun throws shadows north-east");
+  near(Math.hypot(...shadowOf({ azimuth: 180, altitude: 45 })), 1, 0.001);
+  assert.ok(Math.hypot(east, north) > 5);
+  assert.equal(skyOf({ altitude: -5, azimuth: 240 }, null).cast, 0);
+  assert.equal(skyOf({ altitude: 20, azimuth: 180 }, weather("Cloudy")).cast, 0);
+});
+
+test("a hull keeps the corners and closes", () => {
+  const ring = hull([[0, 0], [2, 0], [1, 1], [2, 2], [0, 2], [1, 0]]);
+  assert.deepEqual(ring, [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]);
 });
