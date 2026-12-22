@@ -245,7 +245,7 @@ export class Scene {
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
-        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.35],
+        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.5],
         "icon-image": "pill", "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
       paint: { "text-color": "#1c2026" },
