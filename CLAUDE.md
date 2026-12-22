@@ -30,8 +30,10 @@ A separate prototype page: live 3D TTC vehicles (MapLibre base map + a Three.js 
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
 
 ```bash
-npx wrangler deploy      # from workers/live
+npm run deploy-live      # Schedules + build + Worker. Needs `npx wrangler login` once
 ```
+
+The Worker also serves `dist/`, so the live page works at `<worker address>/live.html` with no `VITE_LIVE_API`. That variable (a GitHub Actions variable, `https://<worker address>/api/ttc`) is only for the copy on routely.ca, whose origin must be in `ALLOWED_ORIGINS`.
 
 ## Features
 
