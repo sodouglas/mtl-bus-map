@@ -11,7 +11,7 @@
     "process-gtfs": "tsx scripts/process-gtfs.ts",
     "dev:fresh": "npm run process-gtfs && npm run dev",
     "process-live": "tsx scripts/process-live.ts",
-    "build-live": "npm run process-live && npm test && npm run build",
+    "build-live": "npm run process-gtfs && npm run process-live && npm test && npm run build",
     "deploy-live": "npm run build-live && wrangler deploy",
     "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\""
   },
