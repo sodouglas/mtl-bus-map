@@ -84,11 +84,17 @@ const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {
 /** Which way the card lies from its stop: right is 1, down is 1. */
 type Side = [x: number, y: number];
 const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 1], [-1, 1]];
-/** Pointing at a vehicle: seconds before its route lights up, so that crossing the map doesn't flicker, and how long that takes. */
-const DWELL = 0.12;
-const LIGHTING = 0.2;
-/** How far everything else fades while a route is lit. */
-const FADED = 0.75;
+/**
+ * Pointing at a vehicle: seconds the pointer must rest before its route lights up, and how long that
+ * takes. Pointers often brush the wrong vehicle, so passing over one only shows its label.
+ */
+const DWELL = 0.3;
+/** Moving less than this many pixels still counts as resting. */
+const REST = 5;
+const LIGHTING = 0.3;
+/** How far other vehicles fade while a route is lit, and how much of the ground's colour covers the streets and other lines. */
+const FADED = 0.4;
+const VEIL = 0.3;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
 const REREAD = 30;
 const PATIENCE = 0.6;
@@ -158,8 +164,8 @@ export class Scene {
   /** What was last read for each stop, so pointing at it again soon has an answer at once. */
   private readonly read = new Map<string, { at: number; coming: Arrivals[] }>();
   private timer = 0;
-  /** The vehicle under the pointer, and since when. */
-  private aim: { trip: string; route: string; since: number } | null = null;
+  /** The vehicle under the pointer, and where and since when the pointer has rested on it. */
+  private aim: { trip: string; route: string; at: maplibregl.Point; since: number } | null = null;
   /** The route lit up because the pointer is on one of its vehicles, and how far that has got (0 to 1). */
   private lit: string | null = null;
   private light = 0;
@@ -241,19 +247,16 @@ export class Scene {
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     // Pointing at a vehicle: a veil over every street and line, then its own route on top. Opacity fades by itself.
     this.map.addLayer({ id: "veil", type: "background", paint: { "background-color": "#000000", "background-opacity": 0, "background-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
-    for (const [id, color, width] of [["lit-edge", look.pin, wide(5, 13)], ["lit", ["get", "color"], wide(3, 9)]] as const)
-      this.map.addLayer({ id, type: "line", source: "lit", layout: round, paint: { "line-color": color as never, "line-width": width, "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
+    this.map.addLayer({ id: "lit", type: "line", source: "lit", layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(2, 6), "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
-    // Stations the lit route doesn't serve.
-    const off = ["case", ["boolean", ["feature-state", "off"], false], 0.2, 1] as never;
     dot("live-stops", "stops", 14.5);
     dot("focus-stops", "focus-stops", 11.5);
-    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5), "circle-opacity": off, "circle-stroke-opacity": off } }, "vehicles-3d");
+    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
-    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, ["boolean", ["feature-state", "off"], false], 0.2, 1] as never;
+    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, 1] as never;
     const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": look.name, "text-halo-color": look.halo, "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
@@ -308,7 +311,6 @@ export class Scene {
       }
       this.map.setLayoutProperty("pin", "icon-image", `pill-${theme}`);
       this.map.setPaintProperty("pin", "text-color", look.onPin);
-      this.map.setPaintProperty("lit-edge", "line-color", look.pin);
     });
   }
 
@@ -779,7 +781,9 @@ export class Scene {
    * vehicle already open, the map shows only that route, so there the vehicle just stands out.
    */
   private pointAt(hit: Seen | null, now: number): void {
-    if (hit?.trip !== this.aim?.trip) this.aim = hit && { trip: hit.trip, route: hit.route, since: now };
+    const at = this.hoverAt;
+    if (!hit || !at) this.aim = null;
+    else if (hit.trip !== this.aim?.trip || at.dist(this.aim.at) > REST) this.aim = { trip: hit.trip, route: hit.route, at, since: now };
     const route = this.focus ? null : (this.aim?.route ?? null);
     const r = route === null ? undefined : this.routes.get(route);
     // Another vehicle on the same route needs no second wait.
@@ -801,13 +805,8 @@ export class Scene {
     const shown = on ? this.lit : null;
     if (shown === this.litShown) return;
     this.litShown = shown;
-    this.map.setPaintProperty("veil", "background-opacity", on ? 0.6 : 0);
-    for (const id of ["lit-edge", "lit"]) this.map.setPaintProperty(id, "line-opacity", on ? 1 : 0);
-    for (const p of new Set(this.places.values())) {
-      if (!p.station) continue;
-      const off = shown !== null && !p.routes.includes(shown) && !p.outside.includes(shown);
-      for (const source of ["stations", "station-names"]) this.map.setFeatureState({ source, id: p.id }, { off });
-    }
+    this.map.setPaintProperty("veil", "background-opacity", on ? VEIL : 0);
+    this.map.setPaintProperty("lit", "line-opacity", on ? 0.85 : 0);
     this.map.triggerRepaint();
   }
 
