@@ -141,6 +141,17 @@ test("STM's status says which metro lines aren't running normally", async () => 
   ]);
 });
 
+test("STM's status counts as current for as long as STM serves it", async () => {
+  const status = { header: { timestamp: 1_000_000 }, alerts: [{ active_periods: { start: 1, end: null }, informed_entities: [{ route_short_name: "24" }], description_texts: [{ language: "en", text: "Detour" }] }] };
+  const { clock, poller } = setup(() => Response.json(status), stm("k"));
+  for (let s = 0; s < 3600; s += 60) {
+    clock.now += 60;
+    assert.equal((await respond(poller, "/alerts")).status, 200);
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.ok(poller.calls <= 60, String(poller.calls));
+});
+
 test("without its key, STM is never called and the page is told so", async () => {
   const { poller } = setup(() => new Response("no"), stm(undefined));
   assert.equal((await respond(poller, "/vehicles")).status, 501);
