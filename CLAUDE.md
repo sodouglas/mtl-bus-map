@@ -31,7 +31,8 @@ A separate prototype page: live 3D TTC vehicles, live STM buses, and the STM met
 - `src/live/motion.ts` — position along a route, lateness, gaps. Pure and tested.
 - `src/live/scene.ts` / `vehicles3d.ts` — map, camera, and 3D drawing. `panels.tsx` (left panel), `Dock.tsx` (bottom bar) — UI. Views live in the URL hash (`view.ts`).
 - `src/live/trail.ts` — Back. Each history entry remembers how its view looked (map position, following, scroll). Links use `go`; changes within a view (direction, stop on a trip) use `swap`, which adds no Back step. Returning to the city must never re-centre the map.
-- `src/live/stations.ts` — merges a station's platforms into one `Place`. Trips use platform ids, so match through `platforms`, never the place's own id. `badges.ts` draws the line badges in map labels.
+- `src/live/stations.ts` — merges a station's platforms into one `Place`. Trips use platform ids, so match through `platforms`, never the place's own id. `arrivals.ts` lists what is coming to a place. `badges.ts` draws the line badges in map labels.
+- Map labels: one per place. A street stop whose name mentions a station close by is that station's `part`: it shows as a dot, and the station's label lists its routes until zoom 17.4. The chosen stop (`pin`) is a map layer, not a DOM marker, so other labels move out of its way. Pointing at a stop fades its label and shows a card with arrivals (`showCard` in `scene.ts`), on the side that hides the least.
 - Look: panels are dark in both colour schemes (`live.css` tokens), the map stays grey, and the line's colour is the only accent. Rapid transit is drawn as a dark track bed with a thin coloured core.
 - `src/live/details.ts` — facts about one vehicle (progress, arrival at the end, neighbours). Pure and tested. Train lengths per line are in `cities.ts`.
 - `/alerts` — TTC service alerts through the same poller. It is an extra: if it fails, the page must not say the live feed is down.

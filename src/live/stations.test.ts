@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StopRow } from "../../shared/liveTypes.ts";
-import { stationName, toPlaces } from "./stations.ts";
+import { repeats, stationName, toPlaces, withoutStation } from "./stations.ts";
 
 const rows: StopRow[] = [
   ["10", "Spadina Station", -79.404, 43.6672, ["510"]],
@@ -35,4 +35,28 @@ test("the same name far apart is two stations", () => {
 test("stationName keeps names that only look like platforms", () => {
   assert.equal(stationName("York University - Northbound Platform"), "York University");
   assert.equal(stationName("Berri-UQAM"), "Berri-UQAM");
+});
+
+test("a stop's name loses only its station", () => {
+  assert.equal(withoutStation("College St at Queens Park (Queen's Park Station)", "Queen's Park"), "College St at Queens Park");
+  assert.equal(withoutStation("Station McGill (De Maisonneuve / Robert-Bourassa)", "McGill"), "De Maisonneuve / Robert-Bourassa");
+  assert.equal(withoutStation("Yonge St at Empress Ave - North York Centre Station", "North York Centre"), "Yonge St at Empress Ave");
+  assert.equal(withoutStation("Station Honoré-Beaugrand / Terminus Nord", "Honoré-Beaugrand"), "Terminus Nord");
+  assert.equal(withoutStation("Finch West Station Bus Bay 5", "Finch"), null);
+  assert.equal(withoutStation("Station Villa-Maria", "Villa-Maria"), "");
+  assert.equal(withoutStation("College St at Bay St", "Queen's Park"), null);
+});
+
+test("street stops belong to the station they name, only when it is close", () => {
+  const stop = byStop.get("10")!;
+  assert.equal(stop.part, byStop.get("S1"));
+  assert.equal(stop.short, "");
+  assert.deepEqual(byStop.get("S1")!.outside, ["510"]);
+  const far = toPlaces([...rows, ["11", "Bathurst St at Spadina Station", -79.44, 43.667, ["7"]]], (id) => id.startsWith("S"));
+  assert.equal(far.byStop.get("11")!.part, null);
+});
+
+test("two sides of one street are named once", () => {
+  const pair = toPlaces([["1", "Sherbrooke / Saint-Denis", -73.57, 45.518, ["24"]], ["2", "Sherbrooke / Saint-Denis", -73.5702, 45.5181, ["24"]], ["3", "Sherbrooke / Saint-Denis", -73.6, 45.55, ["24"]]], () => false).list;
+  assert.deepEqual([...repeats(pair)], ["2"]);
 });

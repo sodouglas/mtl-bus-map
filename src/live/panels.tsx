@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
+import { arrivalsAt } from "./arrivals";
 import { ink } from "./badges";
 import { isLive, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
@@ -310,24 +311,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
   if (!place) return <p className="note">Loading stop…</p>;
   const live = place.routes.some((id) => isLive(p.city, id));
 
-  const groups = new Map<string, { route: NetworkRoute; head: string; next: { v: Live; time: number; stop: string }[] }>();
-  for (const [id, list] of p.lives) {
-    const route = p.routeById.get(id);
-    if (!route) continue;
-    for (const v of list) {
-      // The last stop is where people get off, not where they board.
-      const stop = v.pattern.stops.find((id) => place.platforms.includes(id));
-      if (!stop || v.pattern.stops[v.pattern.stops.length - 1] === stop) continue;
-      const time = timeAt(v, stop, p.now);
-      if (time === null) continue;
-      const key = `${id} ${headed(v)}`;
-      if (!groups.has(key)) groups.set(key, { route, head: headed(v), next: [] });
-      groups.get(key)!.next.push({ v, time, stop });
-    }
-  }
-  const sorted = [...groups.values()];
-  sorted.forEach((g) => g.next.sort((a, b) => a.time - b.time));
-  sorted.sort((a, b) => a.next[0].time - b.next[0].time);
+  const sorted = arrivalsAt(place, p.lives, p.now).flatMap((g) => (p.routeById.has(g.route) ? [{ ...g, route: p.routeById.get(g.route)! }] : []));
   const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, place.lon, place.lat));
 
   return (

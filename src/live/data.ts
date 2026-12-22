@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
+import { arrivalsAt, type Arrivals } from "./arrivals";
 import { isLive, type City } from "./cities";
 import { buildLive, type Live } from "./motion";
 import { scheduledLives } from "./schedule";
+import type { Place } from "./stations";
 
 /** The setting names TTC's path. STM's sits beside it. */
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/ttc\/?$/, "");
@@ -116,6 +118,21 @@ export function useFeeds(city: City, paths: string): Feeds {
   }, [city, paths]);
 
   return feeds;
+}
+
+/** One reading of what is coming to a stop, for its label on the map. Busy terminals only get their first few routes. */
+export async function arrivals(city: City, place: Place, now: number): Promise<Arrivals[]> {
+  const lives = await Promise.all(
+    place.routes.slice(0, 6).map(async (id): Promise<[string, Live[]]> => {
+      const routeFile = await loadRoute(city, id);
+      if (!isLive(city, id)) return [id, scheduledLives(routeFile, now)];
+      const res = await fetch(`${API}/${city.files}${id.startsWith("S") ? "/subway" : `/route/${id}`}`);
+      if (!res.ok) return [id, []];
+      const trips = (await res.json()) as Snapshot<TripRow>;
+      return [id, trips.rows.flatMap(([trip, route, vehicle, calls]) => (route === id ? (buildLive(routeFile, trip, vehicle, calls, null, trips.t) ?? []) : []))];
+    }),
+  );
+  return arrivalsAt(place, lives, now);
 }
 
 /**
