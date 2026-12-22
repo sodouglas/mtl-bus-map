@@ -96,7 +96,7 @@ Every push to `main` deploys two copies of the site:
 
 - TTC: [Open Government Licence – Toronto](https://open.toronto.ca/open-data-licence/)
 - STM: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-- Weather for the Live sky appearance: [Open-Meteo](https://open-meteo.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Weather for the Live sky appearance: Environment and Climate Change Canada, [Data Server End-use Licence](https://eccc-msc.github.io/open-data/licence/readme_en/)
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
 - Place search on the route map: [Photon](https://photon.komoot.io)
 

@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import type { City } from "./cities";
-import type { Weather } from "./sky";
+import { conditionOf, type Weather } from "./sky";
 
-/** Open-Meteo's current conditions change every 15 minutes. Free without a key for sites with no ads or subscriptions; its licence asks for a credit. */
-const EVERY = 15 * 60_000;
+/** Environment Canada observes once an hour, and sooner when the weather turns. */
+const EVERY = 10 * 60_000;
 const RETRY = 2 * 60_000;
-/** Older than this, it may no longer be true, so only the time of day shows. */
-const STALE = 60 * 60_000;
+/** An observation older than this may no longer be true, so only the time of day shows. */
+const STALE = 3 * 3_600_000;
+/** Its pages for the two cities. Their readings come from Pearson and Trudeau airports. */
+const PAGE: Record<City["id"], string> = { toronto: "on-143", montreal: "qc-147" };
 
 interface Reading {
   city: City["id"];
@@ -17,15 +19,21 @@ interface Reading {
 /** Kept between cities and choices, so switching back and forth asks for nothing new. */
 const readings = new Map<City["id"], Reading>();
 
+interface Report {
+  properties?: { currentConditions?: { timestamp?: { en?: string }; temperature?: { value?: { en?: unknown } }; condition?: { en?: string } } };
+}
+
+/** Asked by the browser itself: it needs no key, says nothing about the rider, and works in previews too. */
 async function read(city: City, signal: AbortSignal): Promise<Reading> {
-  const [lon, lat] = city.centre;
-  // The city's centre, never the rider's own position. Each browser asks for itself: the free
-  // allowance counts per address, and a Worker's address is shared with strangers.
-  const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,cloud_cover`, { signal });
+  const res = await fetch(`https://api.weather.gc.ca/collections/citypageweather-realtime/items/${PAGE[city.id]}?f=json`, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const { current: c } = (await res.json()) as { current?: { temperature_2m?: unknown; weather_code?: unknown; cloud_cover?: unknown } };
-  if (typeof c?.temperature_2m !== "number" || typeof c.weather_code !== "number" || typeof c.cloud_cover !== "number") throw new Error("unexpected weather");
-  return { city: city.id, at: Date.now(), weather: { code: c.weather_code, cloud: c.cloud_cover / 100, temperature: c.temperature_2m } };
+  const now = ((await res.json()) as Report).properties?.currentConditions;
+  const text = now?.condition?.en?.trim();
+  const temperature = now?.temperature?.value?.en;
+  const observed = Date.parse(now?.timestamp?.en ?? "");
+  // The service leaves these out when a station doesn't report them.
+  if (!text || typeof temperature !== "number" || !(Date.now() - observed < STALE)) throw new Error("no current conditions");
+  return { city: city.id, at: Date.now(), weather: { ...conditionOf(text), temperature, observed } };
 }
 
 /** The weather over a city, asked for only while it is wanted and the page is on screen. */
@@ -41,7 +49,7 @@ export function useWeather(city: City, wanted: boolean): Weather | null {
       if (document.hidden) return;
       const known = readings.get(city.id);
       const age = known ? Date.now() - known.at : Infinity;
-      setReading(known && age < STALE ? known : null);
+      setReading(known && Date.now() - known.weather.observed < STALE ? known : null);
       let wait = EVERY - age;
       if (wait <= 0) {
         try {

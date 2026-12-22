@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { City } from "./cities";
-import { conditionOf, isDay, nextTurn, sunAt, type Condition } from "./sky";
+import { isDay, nextTurn, sunAt, type Weather } from "./sky";
 import type { Appearance, Looks } from "./theme";
 
 const clock = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
@@ -18,11 +18,11 @@ function Icon({ children }: { children: ReactNode }) {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>;
 }
 
-function skyIcon(altitude: number, cloud: number, c: Condition | null): ReactNode {
-  if (c?.snow) return SNOW;
-  if (c?.rain) return RAIN;
-  if (c?.fog) return FOG;
-  if (cloud > 0.6) return CLOUD;
+function skyIcon(altitude: number, w: Weather | null): ReactNode {
+  if (w?.snow) return SNOW;
+  if (w?.rain) return RAIN;
+  if (w?.fog) return FOG;
+  if (w && w.cloud > 0.6) return CLOUD;
   return !isDay({ altitude, azimuth: 0 }) ? MOON : altitude < 5 ? LOW : SUN;
 }
 
@@ -54,8 +54,7 @@ export function AppearanceMenu({ city, now, looks: { appearance, choose, weather
 
   const live = appearance === "live";
   const { altitude } = sunAt(now * 1000, city.centre);
-  const condition = weather && conditionOf(weather);
-  const icon = skyIcon(altitude, weather?.cloud ?? 0, condition);
+  const icon = skyIcon(altitude, weather);
   const turn = open && live ? nextTurn(now * 1000, city.centre) : null;
   // −0 reads as a mistake.
   const degrees = weather && `${Math.round(weather.temperature) || 0}°C`.replace("-", "−");
@@ -76,11 +75,11 @@ export function AppearanceMenu({ city, now, looks: { appearance, choose, weather
       {open && (
         <div className="looks-menu" role="group" aria-label="Appearance">
           {option("live", "Live sky", live ? icon : LOW, turn
-            ? <>{condition && `${condition.name}, ${degrees} · `}{turn.rises ? "Sunrise" : "Sunset"} {clock.format(turn.ms)}</>
+            ? <>{weather && `${weather.name}, ${degrees} · `}{turn.rises ? "Sunrise" : "Sunset"} {clock.format(turn.ms)}</>
             : `Follows the sun and weather in ${city.name}`)}
           {option("light", "Light", SUN)}
           {option("dark", "Dark", MOON)}
-          {live && <p>{weather ? <>Weather from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></> : "No weather right now, so only the time of day shows."}</p>}
+          {live && <p>{weather ? <>Observed at {clock.format(weather.observed)} Data source: <a href="https://eccc-msc.github.io/open-data/licence/readme_en/" target="_blank" rel="noreferrer">Environment and Climate Change Canada</a></> : "No weather right now, so only the time of day shows."}</p>}
         </div>
       )}
     </div>

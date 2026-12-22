@@ -45,38 +45,32 @@ export function nextTurn(ms: number, at: [number, number]): { rises: boolean; ms
 }
 
 export interface Weather {
-  /** WMO weather code. */
-  code: number;
-  /** Share of the sky covered, 0 to 1. */
-  cloud: number;
+  /** As the weather service words it, such as "Light snow". */
+  name: string;
   /** °C */
   temperature: number;
-}
-
-export interface Condition {
-  name: string;
+  /** Unix time of the observation, in milliseconds. */
+  observed: number;
+  /** Share of the sky covered, 0 to 1. */
+  cloud: number;
   /** How hard it falls, 0 to 1. */
   rain: number;
   snow: number;
+  /** How thick, 0 to 1. */
   fog: number;
 }
 
-const dry = (name: string, fog = 0): Condition => ({ name, rain: 0, snow: 0, fog });
-const wet = (name: string, rain: number): Condition => ({ name, rain, snow: 0, fog: 0 });
-const white = (name: string, snow: number): Condition => ({ name, rain: 0, snow, fog: 0 });
-
-/** What a WMO weather code means, in words and in what falls. */
-export function conditionOf({ code, cloud }: Weather): Condition {
-  if (code === 45 || code === 48) return dry("Fog", 1);
-  if (code >= 95) return wet("Thunderstorm", 1);
-  if (code === 85 || code === 86) return white("Snow showers", code === 86 ? 1 : 0.55);
-  if (code >= 80) return wet("Showers", [0.4, 0.7, 1][code - 80] ?? 0.7);
-  if (code >= 71) return white(code === 71 ? "Light snow" : code === 75 ? "Heavy snow" : "Snow", code === 71 ? 0.35 : code === 75 ? 1 : 0.65);
-  if (code === 66 || code === 67) return wet("Freezing rain", code === 67 ? 0.9 : 0.45);
-  if (code >= 61) return wet(code === 61 ? "Light rain" : code === 65 ? "Heavy rain" : "Rain", code === 61 ? 0.4 : code === 65 ? 1 : 0.7);
-  if (code === 56 || code === 57) return wet("Freezing drizzle", 0.25);
-  if (code >= 51) return wet("Drizzle", 0.25);
-  return dry(cloud > 0.85 ? "Overcast" : cloud > 0.6 ? "Mostly cloudy" : cloud > 0.25 ? "Partly cloudy" : "Clear");
+/** What Environment Canada's words for the current conditions mean for the picture. */
+export function conditionOf(text: string): Omit<Weather, "temperature" | "observed"> {
+  const has = (words: RegExp) => words.test(text);
+  const strength = has(/light/i) ? 0.4 : has(/heavy/i) ? 1 : 0.7;
+  const thunder = has(/thunder/i);
+  // Snow wins over rain in "Rain and Snow". Snow that only drifts still means a white ground.
+  const snow = has(/ice crystals/i) ? 0.2 : has(/snow|flurr|ice pellets/i) ? strength : 0;
+  const rain = snow ? 0 : thunder ? Math.max(0.7, strength) : has(/drizzle/i) ? 0.25 : has(/rain|shower|hail|squall/i) ? strength : 0;
+  const fog = has(/fog/i) ? 1 : has(/mist|haze|smoke|dust/i) ? 0.5 : 0;
+  const cloud = has(/mainly (sunny|clear)/i) ? 0.2 : has(/sunny|clear/i) ? 0 : has(/partly/i) ? 0.5 : has(/mostly cloudy/i) ? 0.8 : has(/cloudy|overcast/i) ? 1 : 0.9;
+  return { name: text.charAt(0).toUpperCase() + text.slice(1).toLowerCase(), cloud, rain, snow, fog };
 }
 
 type Rgb = [number, number, number];
@@ -121,8 +115,7 @@ export const isDay = (sun: Sun) => sun.altitude > DUSK;
 export function skyOf(sun: Sun, weather: Weather | null): Sky {
   const { altitude, azimuth } = sun;
   const day = isDay(sun);
-  const { rain, snow, fog } = weather ? conditionOf(weather) : dry("");
-  const cover = Math.max(weather?.cloud ?? 0, rain || snow || fog ? 0.9 : 0);
+  const { rain, snow, fog, cloud: cover } = weather ?? { rain: 0, snow: 0, fog: 0, cloud: 0 };
   // Cloud takes the colour out of the light, and some of the light with it.
   const grey = cover ** 1.5;
   const clear = washAt(day ? DAYTIME : NIGHT, altitude);

@@ -5,7 +5,7 @@ import { conditionOf, nextTurn, skyOf, sunAt, under, type Weather } from "./sky.
 
 const toronto = CITIES.toronto.centre;
 const near = (a: number, b: number, by: number) => assert.ok(Math.abs(a - b) <= by, `${a} is not within ${by} of ${b}`);
-const weather = (code: number, cloud: number): Weather => ({ code, cloud, temperature: 0 });
+const weather = (text: string): Weather => ({ ...conditionOf(text), temperature: 0, observed: 0 });
 
 test("the sun is where it should be", () => {
   // Solar noon at the solstices: 90° − latitude ± 23.44°, due south.
@@ -28,12 +28,15 @@ test("sunrise and sunset", () => {
   near(sunAt(rise.ms, toronto).azimuth, 90, 2);
 });
 
-test("weather codes become words and what falls", () => {
-  assert.equal(conditionOf(weather(0, 0.05)).name, "Clear");
-  assert.equal(conditionOf(weather(3, 1)).name, "Overcast");
-  assert.equal(conditionOf(weather(45, 1)).fog, 1);
-  for (const code of [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 97, 99]) assert.ok(conditionOf(weather(code, 1)).rain > 0 && !conditionOf(weather(code, 1)).snow, String(code));
-  for (const code of [71, 73, 75, 77, 85, 86]) assert.ok(conditionOf(weather(code, 1)).snow > 0 && !conditionOf(weather(code, 1)).rain, String(code));
+test("Environment Canada's words become what falls and how much sky is covered", () => {
+  assert.equal(weather("Mostly Cloudy").name, "Mostly cloudy");
+  const cover = ["Sunny", "Mainly Sunny", "Partly Cloudy", "Mostly Cloudy", "Cloudy"].map((t) => weather(t).cloud);
+  assert.deepEqual(cover, [...cover].sort());
+  assert.equal(weather("Clear").cloud, 0);
+  for (const t of ["Light Rain", "Light Rainshower", "Light Freezing Drizzle", "Heavy Rain", "Thunderstorm", "Thunderstorm with light rainshowers"]) assert.ok(weather(t).rain > 0 && !weather(t).snow, t);
+  for (const t of ["Light Snow", "Snow", "Light Snowshower", "Light Snow and Blowing Snow", "Drifting Snow", "Ice Crystals", "Rain and Snow"]) assert.ok(weather(t).snow > 0 && !weather(t).rain, t);
+  for (const t of ["Fog", "Freezing Fog", "Mist", "Haze"]) assert.ok(weather(t).fog > 0 && !weather(t).rain, t);
+  assert.ok(weather("Light Snow").snow < weather("Heavy Snow").snow);
 });
 
 const luminance = (hex: string) => {
@@ -47,12 +50,12 @@ const contrast = (a: string, b: string) => {
 
 test("names on the map can be read at any hour, in any weather", () => {
   for (let altitude = -40; altitude <= 70; altitude += 0.5) {
-    for (const [code, cloud] of [[0, 0], [2, 0.5], [3, 1], [45, 1], [65, 1], [75, 1], [99, 1]]) {
-      const sky = skyOf({ altitude, azimuth: 200 }, weather(code, cloud));
+    for (const text of ["Clear", "Partly Cloudy", "Cloudy", "Fog", "Mist", "Heavy Rain", "Heavy Snow", "Thunderstorm"]) {
+      const sky = skyOf({ altitude, azimuth: 200 }, weather(text));
       const day = sky.theme === "light";
       const ground = under(sky, day ? "#e6e6e6" : "#222222", day ? "#e6e6e6" : "#222222");
       const ratio = contrast(ground, sky.text);
-      assert.ok(ratio >= 4.5, `sun ${altitude}°, code ${code}: ${ratio.toFixed(2)} on ${ground}`);
+      assert.ok(ratio >= 4.5, `sun ${altitude}°, ${text}: ${ratio.toFixed(2)} on ${ground}`);
     }
   }
 });
@@ -60,9 +63,9 @@ test("names on the map can be read at any hour, in any weather", () => {
 test("clouds dim the day, and only broken cloud casts shadows", () => {
   const noon = { altitude: 40, azimuth: 180 };
   const level = (w: Weather | null) => skyOf(noon, w).wash.reduce((a, b) => a + b);
-  assert.ok(level(weather(3, 1)) < level(weather(0, 0)));
-  assert.equal(skyOf(noon, weather(0, 0)).shadows, 0);
-  assert.equal(skyOf(noon, weather(3, 1)).shadows, 0);
-  assert.equal(skyOf(noon, weather(2, 0.5)).shadows, 1);
-  assert.equal(skyOf({ altitude: -20, azimuth: 0 }, weather(2, 0.5)).shadows, 0);
+  assert.ok(level(weather("Cloudy")) < level(weather("Clear")));
+  assert.equal(skyOf(noon, weather("Clear")).shadows, 0);
+  assert.equal(skyOf(noon, weather("Cloudy")).shadows, 0);
+  assert.equal(skyOf(noon, weather("Partly Cloudy")).shadows, 1);
+  assert.equal(skyOf({ altitude: -20, azimuth: 0 }, weather("Partly Cloudy")).shadows, 0);
 });
