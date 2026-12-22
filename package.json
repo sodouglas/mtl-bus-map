@@ -16,6 +16,7 @@
     "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\""
   },
   "dependencies": {
+    "@fontsource/geist": "^5.3.1",
     "@types/leaflet": "^1.9.21",
     "gtfs-realtime-bindings": "^2.2.0",
     "jszip": "^3.10.1",

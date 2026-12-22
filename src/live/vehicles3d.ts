@@ -254,7 +254,7 @@ export class VehicleLayer implements CustomLayerInterface {
     c.strokeStyle = "rgb(20 23 28 / 0.75)";
     c.stroke();
     c.fillStyle = ink(color);
-    c.font = `700 ${text.length > 2 ? 25 : 36}px Figtree, system-ui, sans-serif`;
+    c.font = `700 ${text.length > 2 ? 25 : 36}px Geist, system-ui, sans-serif`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, x, y + 2);

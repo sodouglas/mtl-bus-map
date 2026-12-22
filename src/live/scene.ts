@@ -213,7 +213,7 @@ export class Scene {
     const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": "#ffffff", "text-halo-color": dark ? "#14171b" : "#343a44", "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
-      this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 11.5 }, paint: lettering });
+      this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Geist Regular"], "text-size": 11.5 }, paint: lettering });
     stopName("live-stop-names", "stops", 16);
     stopName("focus-stop-names", "focus-stops", 13);
     const plate = ["format", ["get", "name"], {}, "\n", {}, ["image", ["get", "badges"]], {}];
@@ -222,8 +222,8 @@ export class Scene {
       layout: {
         ...beside,
         // Zoomed in, a station also lists what stops outside it, until those stops have room for their own names.
-        "text-field": ["step", ["zoom"], plate, 15, ["case", ["==", ["get", "outside"], ""], plate, [...plate, "\n", {}, ["get", "outside"], { "font-scale": 0.8, "text-font": ["literal", ["Noto Sans Regular"]] }]], APART, plate] as never,
-        "text-font": ["Noto Sans Bold"],
+        "text-field": ["step", ["zoom"], plate, 15, ["case", ["==", ["get", "outside"], ""], plate, [...plate, "\n", {}, ["get", "outside"], { "font-scale": 0.8, "text-font": ["literal", ["Geist Regular"]] }]], APART, plate] as never,
+        "text-font": ["Geist Bold"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 11, 11, 15, 14],
         "text-line-height": 1.35,
         // Interchanges matter most when there isn't room for every name.
@@ -237,7 +237,7 @@ export class Scene {
     this.map.addLayer({
       id: "pin", type: "symbol", source: "pin",
       layout: {
-        "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.35],
+        "text-field": ["get", "name"], "text-font": ["Geist Bold"], "text-size": 13, "text-max-width": 18, "text-anchor": "bottom", "text-offset": [0, -1.35],
         "icon-image": "pill", "icon-text-fit": "both", "text-allow-overlap": true, "icon-allow-overlap": true,
       },
       paint: { "text-color": "#1c2026" },

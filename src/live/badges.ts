@@ -29,7 +29,7 @@ export function badgeStrip(routes: NetworkRoute[]): ImageData {
   canvas.width = Math.max(1, routes.length * step - 6);
   canvas.height = size;
   const c = canvas.getContext("2d")!;
-  c.font = "700 24px Figtree, system-ui, sans-serif";
+  c.font = "700 24px Geist, system-ui, sans-serif";
   c.textAlign = "center";
   c.textBaseline = "middle";
   routes.forEach((r, i) => {
