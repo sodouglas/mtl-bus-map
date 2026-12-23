@@ -8,7 +8,7 @@ A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://route
 
 **Live map ([routely.ca](https://routely.ca))**
 
-- Shows TTC trains, streetcars and buses, and STM buses, moving on a 3D map.
+- Shows TTC trains, streetcars and buses, STM buses and metro, the REM and exo trains, moving on a 3D map.
 - Search for a stop or route, or share your location, to see what is coming and when.
 - Follow one vehicle: its next stops, its progress, and what is ahead and behind.
 - Pick your stop and it suggests when to leave, from a rough walking estimate.
@@ -27,7 +27,8 @@ A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://route
 | TTC buses and streetcars | GPS, about every 30 seconds. Movement in between is estimated. |
 | TTC subway | Estimated from the TTC's predicted arrivals |
 | STM buses | GPS, about every 30 seconds. Movement in between is estimated. |
-| Montréal metro | The timetable. STM publishes no live metro positions. |
+| exo trains | GPS and predicted arrivals with a key, the timetable without one |
+| Montréal metro and REM | The timetable. Neither publishes live positions. |
 
 ## Run it locally
 
@@ -48,7 +49,9 @@ Live TTC data needs no key. For live STM buses and metro alerts, get a free key 
 STM_API_KEY=your-key npm run dev
 ```
 
-Without a key, the Montréal map still works and shows the metro from its timetable. Never commit the key.
+Live exo trains need a free key too, from [exo's developer portal](https://portail-developpeur.chrono-saeiv.com), as `EXO_API_KEY`.
+
+Without keys, the Montréal map still works and shows trains from their timetables. Never commit a key.
 
 ### Other commands
 
@@ -62,13 +65,13 @@ Without a key, the Montréal map still works and shows the metro from its timeta
 ## How it works
 
 ```
-TTC and STM live feeds → Cloudflare Worker → live map
-TTC and STM schedules  → build scripts     → live map and route map
+Agencies' live feeds → Cloudflare Worker → live map
+Agencies' schedules  → build scripts     → live map and route map
 ```
 
 - **Live map** (`src/live/`): React, MapLibre and Three.js.
 - **Route map** (`src/App.tsx`, `src/components/`): React and Leaflet. It searches routes in the browser.
-- **Worker** (`workers/live/`): reads each agency's feeds once on behalf of every visitor, and holds the STM key. The code that reads the feeds is in `shared/poller.ts`, which the dev server uses too.
+- **Worker** (`workers/live/`): reads each agency's feeds once on behalf of every visitor, and holds the STM and exo keys. The code that reads the feeds is in `shared/poller.ts`, which the dev server uses too.
 - **Build scripts** (`scripts/`): turn the published schedules into the files the two maps load. Those files are generated, not committed.
 
 [CLAUDE.md](CLAUDE.md) has the details: design decisions, data quirks and what to watch for when changing things.
@@ -83,6 +86,7 @@ Every push to `main` deploys two copies of the site:
 | Setting | Where | What for |
 | --- | --- | --- |
 | `STM_API_KEY` | Secret on the Worker | Live STM buses and metro alerts |
+| `EXO_API_KEY` | Secret on the Worker | Live exo trains |
 | `VITE_LIVE_API` | GitHub Actions variable | Tells routely.ca where the Worker is: `https://<worker address>/api/ttc` |
 | `ALLOWED_ORIGINS` | `wrangler.toml` | Sites allowed to read the Worker's data |
 
@@ -94,7 +98,7 @@ Every push to `main` deploys two copies of the site:
 ## Data and credits
 
 - TTC: [Open Government Licence – Toronto](https://open.toronto.ca/open-data-licence/)
-- STM: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- STM, REM and exo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
 - Place search on the route map: [Photon](https://photon.komoot.io)
 

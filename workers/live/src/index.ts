@@ -3,20 +3,18 @@
  * Object per agency, so it sees one client however many people are watching. (A plain
  * Worker cache is separate in every Cloudflare location, so it can't promise that.)
  */
-import { Poller, TTC, respond, stm } from "../../../shared/poller.ts";
+import { AGENCIES, Poller, respond, type Keys } from "../../../shared/poller.ts";
 
 interface Stub {
   fetch(req: Request): Promise<Response>;
 }
-interface Env {
+interface Env extends Keys {
   LIVE: { idFromName(name: string): unknown; get(id: unknown): Stub };
   /** Comma-separated origins allowed to read the data. */
   ALLOWED_ORIGINS: string;
-  /** A secret, set in the Cloudflare dashboard. Without it Montréal has no live buses. */
-  STM_API_KEY?: string;
 }
 
-const PATH = /^\/api\/(ttc|stm)(\/.*)$/;
+const PATH = new RegExp(`^/api/(${Object.keys(AGENCIES).join("|")})(/.*)$`);
 
 export class LiveFeed {
   private readonly env: Env;
@@ -29,7 +27,7 @@ export class LiveFeed {
   async fetch(req: Request): Promise<Response> {
     const [, agency, path] = PATH.exec(new URL(req.url).pathname)!;
     // Each object only ever serves one agency.
-    this.poller ??= new Poller(agency === "stm" ? stm(this.env.STM_API_KEY) : TTC);
+    this.poller ??= new Poller(AGENCIES[agency as keyof typeof AGENCIES](this.env));
     const { status, body } = await respond(this.poller, path);
     return new Response(body, { status, headers: { "content-type": "application/json" } });
   }
