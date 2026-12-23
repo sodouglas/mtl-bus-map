@@ -12,7 +12,7 @@ export type Source = "live" | "mixed" | "planned" | "none";
 export function Status({ city, source, now, asOf, failing }: { city: City; source: Source; now: number; asOf: number | undefined; failing: boolean }) {
   if (source === "planned") return <span className="status status--planned"><i aria-hidden />Scheduled, not live</span>;
   if (source === "none") return <span className="status status--planned"><i aria-hidden />No live data</span>;
-  if (!asOf) return <span className="status status--old"><i aria-hidden />{failing ? `Can't reach the ${city.agency}. Retrying` : "Connecting"}</span>;
+  if (!asOf) return <span className="status status--old"><i aria-hidden />{failing ? <>Can't reach the {city.agency}<span>. Retrying</span></> : "Connecting"}</span>;
   const age = Math.max(0, Math.round(now - asOf));
   const ago = age < 90 ? `${age} s` : `${Math.floor(age / 60)} min`;
   return failing || age > 120
@@ -55,9 +55,9 @@ export function Dock({ city, source, now, asOf, failing, locate, needle, faceNor
   return (
     <footer className="dock" ref={ref}>
       <p className="dock-message" role="status">{message}</p>
-      <button type="button" className="near" onClick={() => void find("near")} aria-busy={busy === "near"}>
+      <button type="button" className="near" onClick={() => void find("near")} aria-busy={busy === "near"} aria-label="Nearest station">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M21.5 2.5 2.8 10.2c-.9.4-.8 1.6.1 1.9l7.3 1.7 1.7 7.3c.3.9 1.5 1 1.9.1z" /></svg>
-        Nearest station
+        <span>Nearest<span className="wide"> station</span></span>
       </button>
       <button type="button" className="icon" onClick={() => void find("me")} aria-busy={busy === "me"} aria-label="Get my location" title="Get my location">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>

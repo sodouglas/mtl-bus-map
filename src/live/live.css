@@ -255,7 +255,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 
 /* The bar along the bottom */
 .dock { grid-area: 2 / 2; align-self: end; justify-self: center; display: flex; align-items: center; max-width: 100%; padding: 4px; font-size: 13px; white-space: nowrap; }
-.near { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 6px; background: var(--ink); color: var(--solid); font-size: 14px; font-weight: var(--medium); }
+.near { display: flex; flex: none; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 6px; background: var(--ink); color: var(--solid); font-size: 14px; font-weight: var(--medium); }
 .near:hover { background: color-mix(in srgb, var(--ink) 88%, var(--solid)); }
 .icon { display: grid; place-items: center; flex: none; width: 36px; height: 32px; border-radius: 6px; color: var(--dim); }
 .icon svg { width: 18px; height: 18px; stroke-width: 1.75; }
@@ -263,7 +263,8 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .time, .status { margin-block: -4px; padding: 0 14px; line-height: 40px; color: var(--dim); border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .time { margin-left: 4px; }
 .time b { margin-right: 4px; color: var(--ink); font-weight: var(--medium); }
-.status { margin-right: 4px; border-right: 1px solid var(--line); }
+/* The only part that gives way when the bar is short of room, so the buttons always fit. */
+.status { min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-right: 4px; border-right: 1px solid var(--line); }
 .status i { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; vertical-align: 1px; background: var(--ontime); }
 .status--old i { background: var(--late); }
 .status--planned i { width: 8px; height: 8px; vertical-align: 0; background: none; box-shadow: 0 0 0 1.5px var(--dim) inset; }
@@ -272,6 +273,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 [aria-busy="true"] svg { animation: seek 1s ease-in-out infinite alternate; }
 @keyframes seek { from { opacity: 1; } to { opacity: 0.3; } }
 @media (max-width: 1180px) { .time > span, .status span { display: none; } }
+@media (max-width: 960px) { .time, .near .wide { display: none; } }
 
 /* On the map */
 .tag { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--solid); color: var(--ink); font: var(--regular) 13px/18px "Geist Variable", system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -328,7 +330,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .grip { position: sticky; z-index: 3; top: -12px; display: grid; place-items: center; height: 12px; margin: -12px -12px 0; background: var(--solid); pointer-events: none; }
   .grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); }
   .onward { margin-bottom: calc(-12px - env(safe-area-inset-bottom)) !important; padding-bottom: env(safe-area-inset-bottom); }
-  .time, .compass { display: none; }
+  .compass { display: none; }
   .status { padding: 0 10px; }
   .tag { max-width: 84vw; }
   .tag b, .tag span { overflow: hidden; text-overflow: ellipsis; }
