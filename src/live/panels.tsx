@@ -159,8 +159,8 @@ export function CityPanel(p: Shared & {
   places: Place[];
   vehicles: Snapshot<VehicleRow> | undefined;
   lives: Map<string, Live[]>;
-  hidden: Set<Mode>;
-  setHidden: (m: Set<Mode>) => void;
+  only: Mode | null;
+  setOnly: (m: Mode | null) => void;
   locate: Locate;
   query: string;
   setQuery: (q: string) => void;
@@ -193,11 +193,6 @@ export function CityPanel(p: Shared & {
     return p.places.map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).sort((a, b) => a.m - b.m).slice(0, 5);
   }, [p.me, p.places]);
 
-  const toggle = (m: Mode) => {
-    const next = new Set(p.hidden);
-    if (!next.delete(m)) next.add(m);
-    p.setHidden(next);
-  };
   const placeRow = (s: Place, m?: number) => (
     <li key={s.id}>
       <button type="button" className="row" onClick={() => go({ kind: "stop", stop: s.id })}>
@@ -270,8 +265,11 @@ export function CityPanel(p: Shared & {
         </>
       )}
       {!p.missing && <div className="modes" role="group" aria-label="Show on the map">
+        <button type="button" aria-pressed={!p.only} onClick={() => p.setOnly(null)}>
+          <span>All</span> <b>{p.vehicles ? (counts.subway + counts.streetcar + counts.bus).toLocaleString("en-CA") : "–"}</b>
+        </button>
         {MODES.filter(([m]) => m !== "streetcar" || p.city.live).map(([m, label]) => (
-          <button key={m} type="button" aria-pressed={!p.hidden.has(m)} onClick={() => toggle(m)}>
+          <button key={m} type="button" aria-pressed={p.only === m} onClick={() => p.setOnly(p.only === m ? null : m)}>
             <span><i style={{ background: MODE_COLOR[m] }} aria-hidden />{label}</span> <b>{p.vehicles || m === "subway" ? counts[m].toLocaleString("en-CA") : "–"}</b>
           </button>
         ))}

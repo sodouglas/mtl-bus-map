@@ -42,7 +42,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
 
   const [me, setMe] = useState<Me | null>(null);
   const [query, setQuery] = useState("");
-  const [hidden, setHidden] = useState<Set<Mode>>(new Set());
+  /** The one kind of vehicle on the map, or null for all of them. */
+  const [only, setOnly] = useState<Mode | null>(null);
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
@@ -120,7 +121,10 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setPlaces(places, byStop), [scene, places, byStop]);
   useEffect(() => scene?.setMe(me), [scene, me]);
-  useEffect(() => scene?.setHiddenModes(hidden), [scene, hidden]);
+  // A stop the rider opens must show what serves it, even if they had picked another kind.
+  const opened = view.kind === "stop" ? byStop.get(view.stop) : undefined;
+  const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
+  useEffect(() => scene?.setOnly(mode), [scene, mode]);
 
   // The main agency's buses and streetcars. The others' trains are placed by `lives`.
   const vehicles = feeds.data[`/${main.id}/vehicles`] as Snapshot<VehicleRow> | undefined;
@@ -299,7 +303,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} hidden={hidden} setHidden={setHidden} query={query} setQuery={setQuery} locate={locate} ready={ready} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} only={only} setOnly={setOnly} query={query} setQuery={setQuery} locate={locate} ready={ready} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (
