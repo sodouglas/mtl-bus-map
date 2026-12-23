@@ -139,7 +139,8 @@ export class Scene {
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
   private trains: { route: string; live: Live; color: string }[] = [];
-  private hiddenModes = new Set<Mode>();
+  /** The one kind of vehicle to show while no route is open, or null for all. */
+  private only: Mode | null = null;
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
@@ -368,18 +369,34 @@ export class Scene {
       places.map((p) => {
         const inside = folded && p.part !== null;
         const name = inside ? p.short : p.name;
-        return point([p.lon, p.lat], { id: p.id, label: again.has(p.id) && !inside ? "" : [name, this.numbers(p.routes)].filter(Boolean).join("\n"), from: inside ? APART : 0 });
+        const numbers = this.numbers(p.routes);
+        const modes = p.routes.map((id) => this.routes.get(id)?.mode);
+        return point([p.lon, p.lat], {
+          id: p.id,
+          label: again.has(p.id) && !inside ? "" : [name, numbers].filter(Boolean).join("\n"),
+          from: inside ? APART : 0,
+          // For when stations are hidden, and a stop can't lean on its station's label.
+          alone: again.has(p.id) ? "" : [p.name, numbers].filter(Boolean).join("\n"),
+          streetcar: modes.includes("streetcar"),
+          bus: modes.includes("bus"),
+        });
       }),
     );
   }
 
-  /** Only the focused line's stations, and never a second name for the chosen stop. */
+  /** Only the focused line's stations, or the stops of the chosen kind, and never a second name for the chosen stop. */
   private filterStations(): void {
-    const only = this.focusStations && (["in", ["get", "id"], ["literal", this.focusStations]] as never);
+    const street = !this.focus && this.only !== "subway" ? this.only : null;
+    const only = street ? (false as never) : this.focusStations && (["in", ["get", "id"], ["literal", this.focusStations]] as never);
     const chosen = ["!=", ["get", "id"], this.pinned?.id ?? ""];
     this.map.setFilter("stations", only);
     this.map.setFilter("station-names", ["all", only ?? true, chosen] as never);
-    for (const id of ["live-stop-names", "focus-stop-names"]) this.map.setFilter(id, ["all", chosen, ["<=", ["get", "from"], ["zoom"]]] as never);
+    const near = ["<=", ["get", "from"], ["zoom"]];
+    this.map.setFilter("focus-stop-names", ["all", chosen, near] as never);
+    const served = street ? ["get", street] : this.focus !== null || !this.only;
+    this.map.setFilter("live-stops", ["all", served] as never);
+    this.map.setFilter("live-stop-names", ["all", chosen, served, street ? true : near] as never);
+    this.map.setLayoutProperty("live-stop-names", "text-field", ["get", street ? "alone" : "label"]);
   }
 
   setVehicles(rows: VehicleRow[], modes: Map<string, Mode>): void {
@@ -400,16 +417,18 @@ export class Scene {
     this.trains = trains;
   }
 
-  setHiddenModes(modes: Set<Mode>): void {
-    this.hiddenModes = modes;
-    const shown = (["subway", "streetcar", "bus"] as Mode[]).filter((m) => !modes.has(m));
+  setOnly(mode: Mode | null): void {
+    this.only = mode;
     this.whenReady(() => {
-      this.map.setFilter("network", ["in", ["get", "mode"], ["literal", shown.filter((m) => m !== "subway")]]);
+      this.map.setFilter("network", ["all", ["!=", ["get", "mode"], "subway"], mode ? ["==", ["get", "mode"], mode] : true]);
+      this.filterStations();
       for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
     });
   }
 
-  private linesShown = () => !this.focus && !this.hiddenModes.has("subway");
+  private shows = (mode: Mode) => !this.only || this.only === mode;
+
+  private linesShown = () => !this.focus && this.shows("subway");
 
   setMe(at: { lon: number; lat: number } | null): void {
     if (at) this.me.setLngLat([at.lon, at.lat]).addTo(this.map);
@@ -740,7 +759,7 @@ export class Scene {
     } else {
       const mpp = metresPerPixel(this.map) * this.shrink();
       for (const m of this.movers.values()) {
-        if (this.hiddenModes.has(m.mode)) continue;
+        if (!this.shows(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
         const { faded, lift } = this.stands(m.route, m.trip);
@@ -760,7 +779,7 @@ export class Scene {
         const badge = this.bullet(m.route, m.trip, { lon, lat, bearing: m.bearing }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
         this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2, badge });
       }
-      if (!this.hiddenModes.has("subway")) {
+      if (this.shows("subway")) {
         for (const { route, live, color } of this.trains) {
           if (!live.started) continue;
           this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.2, out);
