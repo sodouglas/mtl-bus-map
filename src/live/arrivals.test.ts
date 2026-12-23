@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Prediction, RouteFile } from "../../shared/liveTypes.ts";
-import { arrivalsAt } from "./arrivals.ts";
+import { arrivalsAround, arrivalsAt } from "./arrivals.ts";
 import { buildLive } from "./motion.ts";
 import type { Place } from "./stations.ts";
 
@@ -26,4 +26,9 @@ test("groups a line's vehicles by destination, soonest first", () => {
 
 test("nothing leaves from a trip's last stop", () => {
   assert.deepEqual(arrivalsAt(at("c"), lives, NOW), []);
+});
+
+test("around a place, each destination is listed once, at the nearest stop", () => {
+  const rows = arrivalsAround([at("b"), at("a"), at("c")], lives, NOW);
+  assert.deepEqual(rows.map((r) => [r.place.id, r.head]), [["b", "Villa-Maria"]]);
 });

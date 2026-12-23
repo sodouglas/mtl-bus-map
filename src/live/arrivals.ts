@@ -9,6 +9,17 @@ export interface Arrivals {
   next: { v: Live; time: number; stop: string }[];
 }
 
+/** What is coming to any of these stops, nearest stop first. Each line and destination is listed once, at the first stop it serves. */
+export function arrivalsAround(places: Place[], lives: Map<string, Live[]>, now: number): (Arrivals & { place: Place })[] {
+  const seen = new Set<string>();
+  return places.flatMap((place) => {
+    const here = place.routes.flatMap((id): [string, Live[]][] => (lives.has(id) ? [[id, lives.get(id)!]] : []));
+    const fresh = arrivalsAt(place, here, now).filter((a) => !seen.has(`${a.route} ${a.head}`));
+    fresh.forEach((a) => seen.add(`${a.route} ${a.head}`));
+    return fresh.map((a) => ({ ...a, place }));
+  });
+}
+
 export function arrivalsAt(place: Place, lives: Iterable<[string, Live[]]>, now: number): Arrivals[] {
   const groups = new Map<string, Arrivals>();
   for (const [route, list] of lives) {

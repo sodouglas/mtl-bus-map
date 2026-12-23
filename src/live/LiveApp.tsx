@@ -309,7 +309,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} near={near} here={here} only={only} setOnly={setOnly} query={query} setQuery={setQuery} open={() => setFolds((f) => ({ ...f, city: false }))} ready={ready} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} near={near} here={here} feeds={feeds} folded={small} only={only} setOnly={setOnly} query={query} setQuery={setQuery} open={() => setFolds((f) => ({ ...f, city: false }))} ready={ready} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (

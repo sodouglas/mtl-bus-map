@@ -173,12 +173,21 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .row-main .closed { color: var(--closed); }
 .row-side { color: var(--dim); font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .eta { font-size: 16px; font-weight: var(--strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.eta { text-align: right; }
+.eta small { display: block; color: var(--dim); font-size: 12px; font-weight: var(--regular); }
 .eta--missed { color: var(--dim); font-weight: var(--regular); }
 .chevron { color: var(--dim); rotate: -90deg; transition: rotate 0.2s; stroke-width: 1.75; }
 .chevron--open { rotate: 0deg; }
 
 .modes { display: flex; margin: 12px -12px 0; border-block: 1px solid var(--line); }
-.modes + h2 { margin-top: -1px; }
+.modes + h2, .modes + .around h2 { margin-top: -1px; }
+.alerts + .around h2 { margin-top: 0; border-top: 0; }
+/* Tall from the start, so that opening the panel and loading the list don't change its height twice. */
+.around { min-height: 300px; }
+/* One line each, so that more fit: a long stop name gives way, its distance doesn't. */
+.around .from { display: flex; gap: 8px; white-space: nowrap; }
+.from > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.around .sign { min-width: 80px; }
 .panel .list + h2 { margin-top: 0; }
 .modes + .alerts { margin-top: 0; }
 .modes + .alerts > :first-child { border-top: 0; }
