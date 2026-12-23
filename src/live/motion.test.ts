@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pattern, RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
-import { along, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
+import { along, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
 
 // A street running due east for 3 km, then the same street back west.
 const LAT = 43.65;
@@ -93,4 +93,10 @@ test("between says which stop is next and how far along the stretch it is", () =
   assert.deepEqual(between(v, 1500), { next: 2, progress: 0.25, left: 1500 });
   assert.equal(between(v, 0).next, 1);
   assert.deepEqual(between(v, 6000), { next: 4, progress: 1, left: 0 });
+});
+
+test("only a recent GPS report counts as live", () => {
+  assert.equal(hasFreshGps({ gpsAt: 1000 }, 1050), true);
+  assert.equal(hasFreshGps({ gpsAt: 1000 }, 1121), false);
+  assert.equal(hasFreshGps({ gpsAt: null }, 1050), false);
 });
