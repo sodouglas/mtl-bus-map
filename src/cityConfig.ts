@@ -28,7 +28,8 @@ export const CITIES: Record<string, CityConfig> = {
   stm: {
     id: "stm",
     name: LIVE.montreal.name,
-    agency: "STM, RTL, STL, exo",
+    // RTL and exo refuse the build's downloads, so the map doesn't have their routes.
+    agency: "STM, STL",
     center: [45.5017, -73.5673],
     defaultZoom: 11,
     bbox: "-74.1,45.30,-73.25,45.78",
