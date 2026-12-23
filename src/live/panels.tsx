@@ -565,7 +565,9 @@ export function TripPanel(p: Shared & {
     ? "Movement since its last GPS report is estimated."
     : v.gpsAt
     ? `Its last GPS report is ${ago(p.now - v.gpsAt).replace(" ago", "")} old, so this is where it should be by now.`
-    : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`;
+    : v.offRoute
+    ? `Its GPS isn't on the route right now, so the map shows its last GPS report. Its stops and times are ${agency}'s predictions.`
+    : `${agency} doesn't share GPS for this ${kind}. Its position is worked out from ${agency}'s predicted arrivals.`;
   const eta = nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : null;
 
   const neighbour = (label: string, n: Neighbour | null) => n && (

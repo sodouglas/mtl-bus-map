@@ -7,7 +7,7 @@ import type { Arrivals } from "./arrivals";
 import { hull, shadowOf, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
-import { along, between, distanceAt, MAX_OFF_ROUTE, metres, snap, timeAt, towards, type Bound, type Gap, type Live, statusOf } from "./motion";
+import { along, apart, between, distanceAt, lagLeft, MAX_OFF_ROUTE, metres, snap, timeAt, towards, type Bound, type Gap, type Live, statusOf } from "./motion";
 import { NEAR, isLocal, nearness } from "./nearness";
 import { asSigned, cornerKey, cornerOf, headed, lettered, repeats, withoutWay, type Place } from "./stations";
 import { isNight, trainOf, type City } from "./cities";
@@ -41,6 +41,8 @@ interface Mover {
   to: [number, number];
   t0: number;
   bearing: number;
+  /** Where it stood when its route was closed. It waits there for the next report, or it would jump back to the last one. */
+  held?: [number, number];
   /** Its bearing is only a guess from how it moved, because the agency sends none. */
   guessed?: boolean;
 }
@@ -64,6 +66,8 @@ const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22,
 /** Vehicles turn from their colour to their real paint between these multiples of their least width. */
 const REAL = [1.4, 1.9];
 const GLIDE = 30;
+/** Metres of straight line behind a vehicle that is off its route: more than its length, however far out the map is. */
+const STRAIGHT = 5000;
 /** How a city looks from above: tilted a little, turned to line up with its streets. */
 const CITY_ANGLE = { pitch: 35, bearing: -17 };
 /** Following: close enough to see a whole train, from behind and to one side. */
@@ -167,6 +171,8 @@ export class Scene {
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
+  /** How far each vehicle was drawn from where it should be when its route was opened, in metres, and when that was. */
+  private lags = new Map<string, { metres: number; since: number }>();
   private seen: Seen[] = [];
   private routes = new Map<string, NetworkRoute>();
   private places = new Map<string, Place>();
@@ -491,7 +497,7 @@ export class Scene {
       const old = this.movers.get(id);
       const at = old ? this.moverAt(old, now) : ([lon, lat] as [number, number]);
       const jumped = metres(at[0], at[1], lon, lat) > 1200;
-      const same = old && old.to[0] === lon && old.to[1] === lat;
+      const same = old && !old.held && old.to[0] === lon && old.to[1] === lat;
       next.set(id, same ? { ...old, route, trip } : { route, trip, mode, color: MODE_COLOR[mode], from: jumped ? [lon, lat] : at, to: [lon, lat], t0: now, ...(bearing >= 0 ? { bearing } : { bearing: old && !jumped && metres(...old.to, lon, lat) > 20 ? towards(...old.to, lon, lat) : (old?.bearing ?? 0), guessed: true }) });
     }
     this.movers = next;
@@ -565,6 +571,7 @@ export class Scene {
   }
 
   setFocus(focus: Focus | null, stops: Place[]): void {
+    if (focus?.route.id !== this.focus?.route.id) this.handOver(this.focus, focus);
     this.focus = focus;
     this.whenReady(() => {
       this.map.setLayoutProperty("live-stop-names", "visibility", focus ? "none" : "visible");
@@ -790,14 +797,55 @@ export class Scene {
     this.map.triggerRepaint();
   }
 
+  /**
+   * The city map draws a vehicle at its last GPS report, an open route where it should be by now: often 200 m on, where
+   * the next bus was a moment ago. So each starts where it was last drawn, or the one you pressed seems to become another.
+   */
+  private handOver(from: Focus | null, to: Focus | null): void {
+    const now = unix();
+    const byTrip = new Map([...this.movers.values()].map((m) => [m.trip, m]));
+    for (const v of from?.lives ?? []) {
+      const m = byTrip.get(v.trip);
+      const d = this.shown.get(v.trip);
+      if (!m || d === undefined || v.offRoute) continue;
+      const { lon, lat } = along(v.shape, d);
+      m.held = [lon, lat];
+    }
+    this.lags.clear();
+    for (const v of to?.lives ?? []) {
+      const m = byTrip.get(v.trip);
+      const metres = m && !v.offRoute ? apart(v.shape, ...this.moverAt(m, now), distanceAt(v.knots, now)) : null;
+      if (metres === null) continue;
+      this.shown.delete(v.trip);
+      this.lags.set(v.trip, { metres, since: now });
+    }
+  }
+
+  /** Metres along its route where a vehicle belongs, still catching up if its route was just opened. */
+  private due(v: Live, at: number): number {
+    const lag = this.lags.get(v.trip);
+    return distanceAt(v.knots, at) + (lag ? lagLeft(lag.metres, at - lag.since) : 0);
+  }
+
+  /** The line a vehicle is drawn along, and how far along it. Off its route, that is a straight one through its GPS, not where predictions put it. */
+  private path(v: Live, d: number, now: number): { shape: ShapePoint[]; d: number } {
+    const m = v.offRoute ? [...this.movers.values()].find((m) => m.trip === v.trip) : undefined;
+    if (!m) return { shape: v.shape, d };
+    const [lon, lat] = this.moverAt(m, now);
+    const turn = (m.bearing * Math.PI) / 180;
+    const back: ShapePoint = [lon - (Math.sin(turn) * STRAIGHT) / (111320 * Math.cos((lat * Math.PI) / 180)), lat - (Math.cos(turn) * STRAIGHT) / 111320, 0];
+    return { shape: [back, [lon, lat, STRAIGHT]], d: STRAIGHT };
+  }
+
   private moverAt(m: Mover, now: number): [number, number] {
+    if (m.held) return m.held;
     const t = Math.min(1, (now - m.t0) / GLIDE);
     return [m.from[0] + (m.to[0] - m.from[0]) * t, m.from[1] + (m.to[1] - m.from[1]) * t];
   }
 
   /** Smoothed distance along the route, so a new prediction never makes a vehicle jump. */
   private eased(v: Live, now: number, dt: number): number {
-    const target = distanceAt(v.knots, now);
+    const target = this.due(v, now);
     const was = this.shown.get(v.trip);
     let d = target;
     if (was !== undefined && Math.abs(target - was) < 400) {
@@ -835,7 +883,7 @@ export class Scene {
 
   private fadedColor = (color: string, faded: number) => (faded ? mix(color, LAYERS[this.theme].fade, faded * FADED) : color);
 
-  private place(route: string, v: Live, d: number, mode: Mode, color: string, boost: number, out: Drawn, plain = false): void {
+  private place(route: string, v: Live, metresAlong: number, mode: Mode, color: string, boost: number, out: Drawn, plain = false): void {
     const [cars, len, width, height] = this.size(mode, route);
     const mpp = metresPerPixel(this.map) * this.shrink();
     const { faded, lift } = this.stands(route, v.trip);
@@ -844,18 +892,19 @@ export class Scene {
     const long = Math.max(1, (least * mpp) / (cars * len)) * len;
     const wide = Math.max(width, slim * mpp);
     const tall = height * Math.min(wide / width, 6);
-    const head = along(v.shape, d);
+    const { shape, d } = this.path(v, metresAlong, unix());
+    const head = along(shape, d);
     const body: [number, number][] = [[head.lon, head.lat]];
     for (let i = 0; i < cars; i++) {
-      const p = along(v.shape, Math.max(0, d - (i + 0.5) * long));
+      const p = along(shape, Math.max(0, d - (i + 0.5) * long));
       out.cars.push(this.dress({ ...p, length: long, width: wide, height: tall, color: paint }, route, mode, i, cars, plain, faded, Math.max(width, this.least(mode, boost)[1] * mpp)));
-      const q = along(v.shape, Math.max(0, d - (i + 1) * long));
+      const q = along(shape, Math.max(0, d - (i + 1) * long));
       body.push([q.lon, q.lat]);
     }
     const badge = this.bullet(route, v.trip, v.pattern.head, head, tall, mode, color, out);
     this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2, badge });
 
-    const tail = along(v.shape, Math.max(0, d - cars * long));
+    const tail = along(shape, Math.max(0, d - cars * long));
     if (v.started) {
       out.glows.push({ ...head, length: wide * 4 * (1 - faded), width: wide * 0.8, color: "#fff6dc" });
       out.glows.push({ ...tail, bearing: tail.bearing + 180, length: wide * 5 * (1 - faded), width: wide * 0.6, color });
@@ -1007,8 +1056,9 @@ export class Scene {
 
   private follow(f: Focus, v: Live, now: number, dt: number): void {
     const d = this.shown.get(v.trip) ?? 0;
-    const p = along(v.shape, d);
-    const left = f.stopAt === null ? null : f.stopAt - d;
+    const real = this.path(v, d, now);
+    const p = along(real.shape, real.d);
+    const left = f.stopAt === null || real.shape !== v.shape ? null : f.stopAt - d;
     this.layer.trail = left !== null && left > 5 ? { from: d, to: f.stopAt! } : null;
     this.label(this.tag, v, d, now);
     this.tag.setLngLat([p.lon, p.lat]).addTo(this.map);
@@ -1020,7 +1070,7 @@ export class Scene {
       const first = this.reframeAt === 0;
       this.reframeAt = now + 12;
       const to = f.stopAt === null ? d : Math.max(f.stopAt, d);
-      const b = new maplibregl.LngLatBounds();
+      const b = new maplibregl.LngLatBounds([p.lon, p.lat], [p.lon, p.lat]);
       for (let i = 0; i <= 40; i++) {
         const q = along(v.shape, d + ((to - d) * i) / 40);
         b.extend([q.lon, q.lat]);
@@ -1044,8 +1094,9 @@ export class Scene {
     if (this.landsAt === null) {
       const fly = calm() ? 0 : FOLLOW.fly;
       this.landsAt = clock + fly;
-      const ahead = (this.shown.get(v.trip) ?? 0) + distanceAt(v.knots, unix() + fly / 1000) - distanceAt(v.knots, unix());
-      const q = along(v.shape, ahead);
+      const ahead = (this.shown.get(v.trip) ?? 0) + this.due(v, unix() + fly / 1000) - this.due(v, unix());
+      const { shape, d } = this.path(v, ahead, unix());
+      const q = along(shape, d);
       const to = { center: [q.lon, q.lat] as [number, number], zoom: this.followZoom, pitch: FOLLOW.pitch, bearing: q.bearing + FOLLOW.side, padding };
       if (fly) this.map.flyTo({ ...to, duration: fly });
       else this.map.jumpTo(to);
