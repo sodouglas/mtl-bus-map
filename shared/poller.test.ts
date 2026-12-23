@@ -203,3 +203,16 @@ test("STM stays well inside its daily limit", async () => {
   }
   assert.ok(poller.calls * 24 < 7000, String(poller.calls));
 });
+
+test("exo's delays and cancellations are kept, and an unreadable feed says what it looks like", async () => {
+  const trips = (entity: object[]) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({ header: { gtfsRealtimeVersion: "2.0", timestamp: 1_000_000 }, entity })).finish());
+  const read = async (agency: Agency, entity: object[]) => JSON.parse((await respond(setup(() => new Response(trips(entity)), agency).poller, "/subway")).body);
+  const sent = [
+    { id: "1", tripUpdate: { trip: { tripId: "a", routeId: "1" }, stopTimeUpdate: [{ stopId: "MTL2C", departure: { delay: 120 } }, { stopId: "MTL1C", arrival: { delay: 0 } }] } },
+    { id: "2", tripUpdate: { trip: { tripId: "b", routeId: "1", scheduleRelationship: 3 } } },
+    { id: "3", tripUpdate: { trip: { tripId: "c", routeId: "1" }, stopTimeUpdate: [{ stopId: "MTL2C", departure: {} }] } },
+  ];
+  assert.deepEqual((await read(exo("k"), sent)).rows, [["a", "X1", "", [], [[0, "XMTL2C", 120], [0, "XMTL1C", 0]]], ["b", "X1", "", []]]);
+  assert.deepEqual((await read(TTC, sent)).rows, []);
+  assert.match((await read(exo("k"), sent.slice(2))).unused, /^1, such as .*"MTL2C"/);
+});
