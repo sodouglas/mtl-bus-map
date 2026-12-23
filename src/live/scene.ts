@@ -9,7 +9,7 @@ import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { NEAR, isLocal, nearness } from "./nearness";
-import { asSigned, cornerKey, cornerOf, headed, repeats, signOf, type Place } from "./stations";
+import { asSigned, cornerKey, cornerOf, headed, lettered, repeats, type Place } from "./stations";
 import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
@@ -141,6 +141,8 @@ export class Scene {
   arrivals: (p: Place) => Promise<Arrivals[]> = () => Promise.resolve([]);
   /** Looks up the paths that a route's running trips take. */
   paths: (route: string, trips: string[]) => Promise<ShapePoint[][]> = () => Promise.resolve([]);
+  /** Looks up what a route's trips have on their signs. */
+  heads: (route: string) => Promise<(trip: string) => string | undefined> = () => Promise.resolve(() => undefined);
   /** Finds the panels lying over the map, so what matters is framed in the part left clear. */
   covers: () => { panel: DOMRect; bar: DOMRect; top: DOMRect } | null = () => null;
 
@@ -153,6 +155,8 @@ export class Scene {
   private gone = false;
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
+  /** What each trip's sign says, by route. Null while it loads. */
+  private readonly known = new Map<string, ((trip: string) => string | undefined) | null>();
   private trains: { route: string; live: Live; color: string }[] = [];
   /** The one kind of vehicle to show while no route is open, or null for all. */
   private only: Mode | null = null;
@@ -841,7 +845,7 @@ export class Scene {
       const q = along(v.shape, Math.max(0, d - (i + 1) * long));
       body.push([q.lon, q.lat]);
     }
-    const badge = this.bullet(route, v.trip, head, tall, mode, color, out);
+    const badge = this.bullet(route, v.trip, v.pattern.head, head, tall, mode, color, out);
     this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2, badge });
 
     const tail = along(v.shape, Math.max(0, d - cars * long));
@@ -851,15 +855,34 @@ export class Scene {
     }
   }
 
+  /** Positions come without the branch or direction, so those wait for the route's schedule, read once one of its vehicles is on screen. */
+  private headOf(route: string, trip: string, at: { lon: number; lat: number }): string | undefined {
+    const known = this.known.get(route);
+    if (known !== undefined) return known?.(trip);
+    const { x, y } = this.map.project([at.lon, at.lat]);
+    const { clientWidth: w, clientHeight: h } = this.map.getContainer();
+    if (x < 0 || y < 0 || x > w || y > h) return undefined;
+    this.known.set(route, null);
+    this.heads(route).then(
+      (heads) => {
+        this.known.set(route, heads);
+        if (!this.gone) this.map.triggerRepaint();
+      },
+      // Until then it shows the number alone.
+      () => setTimeout(() => this.known.delete(route), 30_000),
+    );
+    return undefined;
+  }
+
   /** The line's number at the front. Surface routes only once there is room to read them. */
-  private bullet(route: string, trip: string, at: { lon: number; lat: number; bearing: number }, height: number, mode: Mode, color: string, out: Drawn): Seen["badge"] {
+  private bullet(route: string, trip: string, head: string | undefined, at: { lon: number; lat: number; bearing: number }, height: number, mode: Mode, color: string, out: Drawn): Seen["badge"] {
     const { faded, lift } = this.stands(route, trip);
     const r = this.routes.get(route);
     if (!r || (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus && lift === 1)) return null;
     const round = mode === "subway";
     if (this.catches && !round && !this.focus && lift === 1 && !this.catches.has(trip)) return null;
     const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
-    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
+    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.headOf(route, trip, at)), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
     // The one pointed at goes over the rest.
     (lift > 1 ? out.raised : out.bullets).push(bullet);
     return { height, size };
@@ -908,7 +931,7 @@ export class Scene {
           out.cars.push(this.dress({ lon: lon + dx * k, lat: lat + dy * k, bearing: m.bearing, length: length / n, width, height: tall, color }, m.route, m.mode, i, n, false, faded, Math.max(wide, this.least(m.mode)[1] * mpp)));
         }
         // The body says bus or streetcar. The number is coloured as on its stop's sign: regular, express or night.
-        const badge = this.bullet(m.route, m.trip, { lon, lat, bearing: m.bearing }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
+        const badge = this.bullet(m.route, m.trip, undefined, { lon, lat, bearing: m.bearing }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
         this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2, badge });
       }
       if (this.shows("subway")) {
@@ -1038,11 +1061,11 @@ export class Scene {
     const eta = time === null || time - now < 45 ? null : `${Math.max(1, Math.floor((time - now) / 60))} min`;
     const text = [`to ${headed(v)}`, [left < 40 ? `At ${place}` : `Next ${place}`, left >= 40 && formatDistance(left), left >= 40 && eta, v.scheduled && "scheduled"].filter(Boolean).join(" · ")];
     const el = marker.getElement();
-    const key = [route?.id, ...text].join("\n");
+    const key = [route?.id, route && v.pattern.head, ...text].join("\n");
     if (el.dataset.text === key) return;
     el.dataset.text = key;
     el.replaceChildren(...text.map((t, i) => Object.assign(document.createElement(i ? "span" : "b"), { textContent: t })));
-    if (route) el.firstElementChild!.prepend(this.badge(route), " ");
+    if (route) el.firstElementChild!.prepend(this.badge(route, lettered(this.city, route, v.pattern.head)), " ");
   }
 
   private showHover(now: number): void {
@@ -1060,7 +1083,7 @@ export class Scene {
     else {
       const el = this.hover.getElement();
       const r = this.routes.get(hit.route);
-      el.replaceChildren(...(r ? [this.badge(r), ` ${r.name}`] : [hit.route]));
+      el.replaceChildren(...(r ? [this.badge(r, lettered(this.city, r, this.headOf(hit.route, hit.trip, hit))), ` ${r.name}`] : [hit.route]));
       delete el.dataset.text;
     }
     this.hover.setLngLat([hit.lon, hit.lat]).addTo(this.map);
@@ -1108,8 +1131,8 @@ export class Scene {
     for (const source of ["stops", "focus-stops", "catch-stops", "station-names"]) this.map.setFeatureState({ source, id: place.id }, { gone });
   }
 
-  private badge(r: NetworkRoute, number: string | null = null): HTMLElement {
-    const b = Object.assign(document.createElement("i"), { className: `badge badge--${r.night ? "night" : r.mode}`, textContent: number ?? r.short });
+  private badge(r: NetworkRoute, number: string): HTMLElement {
+    const b = Object.assign(document.createElement("i"), { className: `badge badge--${r.night ? "night" : r.mode}`, textContent: number });
     b.style.cssText = `--c:${r.color};--on:${ink(r.color)}`;
     return b;
   }
@@ -1121,7 +1144,8 @@ export class Scene {
     const wait = (t: number) => (t - now < 45 ? "now" : String(Math.max(1, Math.floor((t - now) / 60))));
     const rows = (coming ?? []).filter((a) => a.next.some((n) => n.time > now - 15)).slice(0, 4).map((a) => {
       const times = a.next.filter((n) => n.time > now - 15).slice(0, 2).map((n) => wait(n.time));
-      return { route: a.route, number: signOf(a.next[0].v.pattern.head).number, head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
+      const r = this.routes.get(a.route);
+      return { route: a.route, number: r ? lettered(this.city, r, a.next[0].v.pattern.head) : "", head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
     });
     const planned = (coming ?? []).filter((a) => a.next[0].v.scheduled);
     const timetable = !planned.length ? "" : planned.length === coming?.length ? "Times from the timetable" : `Scheduled, not live: ${this.numbers([...new Set(planned.map((a) => a.route))], 4)}`;

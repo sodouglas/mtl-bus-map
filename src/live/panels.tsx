@@ -7,7 +7,7 @@ import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { asSigned, cornerOf, headed, signOf, type Place } from "./stations";
+import { asSigned, cornerOf, headed, lettered, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseCity, parseView, type View } from "./view";
 
@@ -213,10 +213,13 @@ function Around(p: Shared & { stops: Place[]; /** The list is about the rider's 
         <ul className="list arrivals">
           {rows.map(({ route: id, heads, next, place, missed }) => {
             const away = awayFrom(place);
+            const route = p.routeById.get(id)!;
+            // With its letter, like the map (100B), unless the times shown are for different branches.
+            const numbers = new Set(next.slice(0, 3).map((n) => lettered(city, route, n.v.pattern.head)));
             return (
               <li key={`${id} ${next[0].v.pattern.dir}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
-                  <Badge route={p.routeById.get(id)!} />
+                  <Badge route={route} number={numbers.size === 1 ? [...numbers][0] : null} />
                   <span className="row-main"><span className="to">to {heads.join(" or ")}</span><small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{cornerOf(place)}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
                   <span className={`eta${missed ? " eta--missed" : ""}`}>{due(next[0].time - now)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
                 </button>

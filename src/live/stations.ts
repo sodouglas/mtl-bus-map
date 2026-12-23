@@ -1,5 +1,6 @@
 /** Turns the schedule's platforms into the stations riders know. No DOM, no map. */
 import type { NetworkRoute, StopRow } from "../../shared/liveTypes";
+import type { City } from "./cities";
 import { metres, type Live } from "./motion";
 
 /** A stop, or a whole station with every platform and line merged into it. */
@@ -34,11 +35,24 @@ export const stationName = (name: string) => name.replace(/ - .*Platform.*$/i, "
 /** "East - 504 King towards Broadview Station" → where it goes, without repeating the route. */
 /** What a stop's sign says above the destination: "West - 94A Wellesley towards Ossington Station" is 94A, West. */
 export function signOf(head: string): { number: string | null; way: string | null } {
-  const [, way, number] = /^(North|South|East|West)\b(?: - (\d+[A-Z]?)\b)?/.exec(head) ?? [];
-  return { number: number ?? null, way: way ?? null };
+  const [, way, number] = /^(North|South|East|West|Nord|Sud|Est|Ouest)\b(?: - (\d+[A-Z]?)\b)?/i.exec(head) ?? [];
+  return { number: number ?? null, way: way ? WAYS[way[0].toUpperCase()] : null };
 }
 
-export const headed = (v: { pattern: Pick<Live["pattern"], "head"> }) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");
+/** By first letter. STM's schedule has a few directions in French, and TTC's a few in capitals. */
+const WAYS: Record<string, string> = { N: "North", S: "South", E: "East", W: "West", O: "West" };
+
+/**
+ * A bus or streetcar's number with one letter more: its branch in Toronto (100B), or its direction in Montréal,
+ * where routes have no branches (165N). West is W, because 24O would read as 240.
+ */
+export function lettered(city: Pick<City, "bound">, route: Pick<NetworkRoute, "short" | "mode">, head: string | undefined): string {
+  if (route.mode === "subway" || !head) return route.short;
+  const { number, way } = signOf(head);
+  return city.bound ? (number ?? route.short) : route.short + (way?.[0] ?? "");
+}
+
+export const headed = (v: { pattern: Pick<Live["pattern"], "head"> }) => v.pattern.head.split(/ towards | destination /i).pop()!.replace(/ Station$/, "");
 
 /** The REM's branches share most stations, so a list of lines shows them as one: line A. */
 export function asSigned(routes: NetworkRoute[]): NetworkRoute[] {

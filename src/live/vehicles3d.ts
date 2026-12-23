@@ -111,9 +111,18 @@ function glowGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** Every badge drawn so far, in one texture of 16 × 16 cells. */
+/** The badges drawn lately, in one texture of 16 × 16 cells. */
 const CELLS = 16;
 const CELL = 64;
+/** Texture pixels per unit of a cell: a plate with a letter is drawn smaller in its cell, then shown bigger. */
+const SHARP = 1.5;
+
+interface Cell {
+  key: string;
+  at: number;
+  /** How much wider than a two-digit plate it is. */
+  wide: number;
+}
 
 export class VehicleLayer implements CustomLayerInterface {
   readonly id = "vehicles-3d";
@@ -138,7 +147,8 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly numbers: City["numbers"];
   private readonly atlas = document.createElement("canvas");
-  private readonly cells = new Map<string, number>();
+  private readonly cells = new Map<string, Cell>();
+  private drawn = 0;
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private ribbonShape: ShapePoint[] | null = null;
   private readonly model: THREE.Matrix4;
@@ -235,7 +245,7 @@ export class VehicleLayer implements CustomLayerInterface {
     this.glow.setColorAt(0, this.tint.set("#ffffff"));
     this.scene.add(this.glow);
 
-    this.atlas.width = this.atlas.height = CELLS * CELL;
+    this.atlas.width = this.atlas.height = CELLS * CELL * SHARP;
     const texture = new THREE.CanvasTexture(this.atlas);
     texture.flipY = false;
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -414,27 +424,34 @@ export class VehicleLayer implements CustomLayerInterface {
     return w > 0 && Math.abs(u) < 2 * w && Math.abs(v) < 2 * w;
   }
 
-  /** Where a badge is in the texture, drawing it the first time it's needed. */
-  private cell({ text, color, round, night, heading }: Bullet, pointer = false): number {
+  /** A badge's cell in the texture, drawn the first time it's needed. */
+  private cell({ text, color, round, night, heading }: Bullet, pointer = false): Cell {
     const key = pointer ? `pointer ${color}` : `${text} ${color} ${round} ${night} ${heading !== undefined}`;
     const known = this.cells.get(key);
-    if (known !== undefined) return known;
-    const i = this.cells.size % (CELLS * CELLS);
+    if (known) return known;
+    const at = this.drawn++ % (CELLS * CELLS);
+    // Once every cell is taken, the oldest badge gives up its own.
+    for (const old of this.cells.values()) if (old.at === at) this.cells.delete(old.key);
     const c = this.atlas.getContext("2d")!;
-    const x = ((i % CELLS) + 0.5) * CELL;
-    const y = (Math.floor(i / CELLS) + 0.5) * CELL;
+    c.font = round ? `700 36px ${this.numbers.line}` : `700 35px ${this.numbers.route}`;
+    const wide = round || pointer ? 1 : Math.max(1, (c.measureText(text).width + 14) / CELL);
+    c.save();
+    c.setTransform(SHARP, 0, 0, SHARP, (at % CELLS) * CELL * SHARP, Math.floor(at / CELLS) * CELL * SHARP);
+    c.clearRect(0, 0, CELL, CELL);
+    c.translate(CELL / 2, CELL / 2);
+    c.scale(1 / wide, 1 / wide);
     c.beginPath();
     if (pointer) {
       // A circle drawn out to a tip at the top, a little wider than the number's own circle.
       const r = (CELL / 2 - 3) / POINTER + 0.5;
       const tip = CELL / 2 - 4;
       const lean = Math.acos(r / tip);
-      c.arc(x, y, r, -Math.PI / 2 + lean, -Math.PI / 2 - lean);
-      c.lineTo(x, y - tip);
+      c.arc(0, 0, r, -Math.PI / 2 + lean, -Math.PI / 2 - lean);
+      c.lineTo(0, -tip);
       c.closePath();
       c.lineJoin = "round";
-    } else if (round) c.arc(x, y, CELL / 2 - 3, 0, 2 * Math.PI);
-    else c.roundRect(x - CELL / 2 + 3, y - 20, CELL - 6, 40, 8);
+    } else if (round) c.arc(0, 0, CELL / 2 - 3, 0, 2 * Math.PI);
+    else c.roundRect((-CELL * wide) / 2 + 3, -20, CELL * wide - 6, 40, 8);
     c.fillStyle = night ? "#fff" : color;
     c.fill();
     c.lineWidth = 4;
@@ -442,16 +459,14 @@ export class VehicleLayer implements CustomLayerInterface {
     // On a pointed badge the outline runs around the point instead.
     if (pointer || heading === undefined) c.stroke();
     c.fillStyle = night ? color : ink(color);
-    c.font = round ? `700 36px ${this.numbers.line}` : `700 35px ${this.numbers.route}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
-    // Three wide digits would touch the plate's edges.
-    const wide = c.measureText(text).width / (CELL - 10);
-    if (!round && wide > 1) c.font = `700 ${35 / wide}px ${this.numbers.route}`;
-    if (!pointer) c.fillText(text, x, y + 2);
-    this.cells.set(key, i);
+    if (!pointer) c.fillText(text, 0, 2);
+    c.restore();
+    const cell = { key, at, wide };
+    this.cells.set(key, cell);
     (this.points.material.uniforms.atlas.value as THREE.Texture).needsUpdate = true;
-    return i;
+    return cell;
   }
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: CustomRenderMethodInput): void {
@@ -509,16 +524,19 @@ export class VehicleLayer implements CustomLayerInterface {
       const pointed = c.heading !== undefined;
       if (b + (pointed ? 2 : 1) > MAX_BULLETS) break;
       const [x, y] = this.local(c.lon, c.lat);
+      // Unseen ones would crowd the seen ones out of the texture.
+      if (!this.inView(x, y)) continue;
       const size = c.size * this.map.getPixelRatio();
       if (pointed) {
         const turn = (c.heading! * Math.PI) / 180;
         position.setXYZ(b, x, y, c.height);
         ahead.setXY(b, Math.sin(turn), Math.cos(turn));
-        look.setXYZ(b++, this.cell(c, true), size * POINTER, c.opacity);
+        look.setXYZ(b++, this.cell(c, true).at, size * POINTER, c.opacity);
       }
       position.setXYZ(b, x, y, c.height);
       ahead.setXY(b, 0, 0);
-      look.setXYZ(b++, this.cell(c), size, c.opacity);
+      const { at, wide } = this.cell(c);
+      look.setXYZ(b++, at, size * wide, c.opacity);
     }
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = ahead.needsUpdate = true;
