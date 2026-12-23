@@ -304,7 +304,8 @@ async function save(page, id, variant, clip) {
 
 async function mapShots(page, variant) {
   const mobile = variant === "mobile";
-  await page.waitForSelector(".all .row", { timeout: 30000 });
+  await page.waitForSelector(".all .row", { timeout: 30000, state: "attached" });
+  if (mobile) await page.locator(".fold").click();
   await settle(page);
 
   // 1. One place: every line passing nearby.

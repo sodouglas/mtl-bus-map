@@ -60,6 +60,8 @@ export interface City {
   centre: [number, number];
   /** Desktop and phone zoom for the city view. */
   zoom: [number, number];
+  /** Where a phone's city view looks, if not at the centre. Its map is tall, so there is room for more of the city to the north. */
+  phoneCentre?: [number, number];
   /** Metres from the centre that still count as "in the area". */
   reach: number;
   /** Lines whose trains differ from the agency's others. */
@@ -83,7 +85,7 @@ export const CITIES: Record<City["id"], City> = {
     // TTC's feed leaves Line 5 out, and lists Line 6 trains with arrival times stuck on 1 December 2026 (both checked 23 December).
     planned: ["S5", "S6"],
     agencies: [{ id: "ttc", name: "TTC", trains: "Subway", prefix: "S", source: "live", feeds: ["/vehicles", "/alerts"], train: [6, 23, 3.1, 3.6] }],
-    centre: [-79.385, 43.665], zoom: [12.2, 11.2], reach: 45_000,
+    centre: [-79.385, 43.665], zoom: [12.2, 11.2], phoneCentre: [-79.395, 43.705], reach: 45_000,
     // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.
     trainOn: { S4: [4, 23, 3.1, 3.6], S5: [10, 6.16, 2.65, 3.6], S6: [4, 12.1, 2.65, 3.6] },
     models: { S1: "rocket", S2: "t1", S4: "rocket", S5: "freedom", S6: "citadis", streetcar: "outlook", bus: "ttc-bus" },

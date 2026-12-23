@@ -17,7 +17,7 @@ import { clearMiddle, showAt } from "./mapVisualLayout";
 import { AppearanceButton } from "./live/Appearance";
 import { useNow } from "./live/data";
 import { Falling } from "./live/Falling";
-import { swipeable } from "./live/swipe";
+import { PHONE, swipeable } from "./live/swipe";
 import { useLooks, type Looks } from "./live/theme";
 import { WELCOME_DISMISSED_KEY, WELCOME_SLIDES } from "./welcomeSlides";
 
@@ -38,8 +38,6 @@ const SELECTION_PALETTE = [
   "#FF4CC3",
 ];
 
-const PHONE = "(max-width: 767px)";
-
 /** Apart from the page, because its clock ticks and the page's lists are long. */
 function Appearance({ city, looks }: { city: CityConfig; looks: Looks }) {
   return <AppearanceButton city={city.live} now={useNow()} looks={looks} />;
@@ -56,8 +54,8 @@ export default function App() {
   const [originRadius, setOriginRadius] = useState(DEFAULT_RADIUS);
   const [destinationRadius, setDestinationRadius] = useState(DEFAULT_RADIUS);
   const [showStops, setShowStops] = useState(false);
-  /** The panel, folded to its count and the search. */
-  const [small, setSmall] = useState(false);
+  /** The panel, folded to its count and the search. A phone starts that way, so the map comes first. */
+  const [small, setSmall] = useState(() => window.matchMedia(PHONE).matches);
   const [pinModeActive, setPinModeActive] = useState(false);
   const [pinTarget, setPinTarget] = useState<"origin" | "destination">(
     "origin",

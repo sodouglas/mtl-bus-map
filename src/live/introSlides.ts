@@ -36,7 +36,7 @@ export const LIVE_SLIDES: WelcomeSlide[] = [
   {
     id: "city",
     title: "Toronto transit, right now",
-    body: "Bus and streetcar GPS arrives about every 30 s, with movement estimated in between. Subway positions are estimated from the TTC's predicted arrivals.",
+    body: "The whole city shows trains. Zoom in for streetcars, then buses, or pick one kind. Bus and streetcar GPS arrives about every 30 s. Subway positions are estimated from predicted arrivals.",
     image: shot(
       "city",
       "Map of Toronto with transit vehicles along their lines, above or beside counts of the trains, streetcars and buses in the live feed.",

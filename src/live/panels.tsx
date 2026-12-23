@@ -1,12 +1,13 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
-import { arrivalsAt } from "./arrivals";
+import { arrivalsAround, arrivalsAt, shownMinutes } from "./arrivals";
 import { ink } from "./badges";
-import { agencyOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
+import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
+import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { asSigned, headed, signOf, type Place } from "./stations";
+import { asSigned, cornerOf, headed, lettered, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseCity, parseView, type View } from "./view";
 
@@ -34,11 +35,18 @@ interface Shared {
 }
 
 const minutes = (s: number) => Math.max(0, Math.floor(s / 60));
-const due = (s: number) => (s < 45 ? "now" : `${Math.max(1, minutes(s))} min`);
+const due = (s: number) => (shownMinutes(s) ? `${shownMinutes(s)} min` : "now");
 /** Streets aren't straight lines: 1.3 is a common detour factor, 1.25 m/s an easy pace. */
 const walkSeconds = (m: number) => (m * 1.3) / 1.25;
+/** Metres. Past this the rider is looking around, not about to walk there, so nothing is timed for them. */
+const WALKABLE = 2500;
+const walkTo = (me: Me | null, p: Place) => {
+  const m = me ? metres(me.lon, me.lat, p.lon, p.lat) : Infinity;
+  return m < WALKABLE ? walkSeconds(m) : null;
+};
 
 const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
+const clockHour = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", hourCycle: "h23" });
 const clock = (t: number) => clockTime.format(t * 1000);
 
 function lateText(late: number): string {
@@ -154,20 +162,95 @@ function planned(city: City, routes: NetworkRoute[], down: AgencyId[]): string {
 
 const MODES: [Mode, string][] = [["subway", "Trains"], ["streetcar", "Streetcars"], ["bus", "Buses"]];
 
+/** Following more routes than this at once is a lot for a phone. The nearest come first. */
+const MOST_ROUTES = 12;
+/** How long to wait, in seconds, for every route to answer before listing those that have. */
+const LONG_ENOUGH = 3;
+
+/** How many rows have their stop named on the map. More would cover it in names. */
+const MARKED = 4;
+
+/** What "Around here" lists, for the map to mark. */
+export interface Catches {
+  trips: string[];
+  stops: string[];
+}
+
+/** What can be caught around the middle of the map. `stops` are nearest first. */
+function Around(p: Shared & { stops: Place[]; /** The list is about the rider's own spot, not a place they are looking at from afar. */ mine: boolean; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (c: Catches | null) => void }) {
+  const { city, now, me } = p;
+  const wanted = (id: string) => {
+    const r = p.routeById.get(id);
+    return r && (!p.only || r.mode === p.only);
+  };
+  // The city view already follows the trains. Asked for even while folded, because the map marks what is listed.
+  const street = [...new Set(p.stops.flatMap((s) => s.routes))].filter((id) => wanted(id) && p.routeById.get(id)!.mode !== "subway").slice(0, MOST_ROUTES);
+  const ids = p.missing ? "" : street.join(" ");
+  const own = useFeeds(ids && ids.split(" ").map((id) => feedOf(city, id)).join(" "));
+  const feeds = useMemo(() => ({ ...p.feeds, data: { ...p.feeds.data, ...own.data } }), [p.feeds, own.data]);
+  const { lives, ready } = useLives(city, ids, feeds, now);
+  const [asked, setAsked] = useState({ ids, at: now });
+  if (asked.ids !== ids) setAsked({ ids, at: now });
+
+  const all = new Map([...p.lives, ...lives].filter(([id]) => wanted(id)));
+  // Exploring somewhere else, how far it is from the rider doesn't matter: nothing is out of reach.
+  const awayFrom = (s: Place) => (me && p.mine ? metres(me.lon, me.lat, s.lon, s.lat) : null);
+  const rows = arrivalsAround(p.stops, all, now, (s) => walkSeconds(awayFrom(s) ?? 0)).slice(0, 14);
+  // The map marks the same vehicles and stops. Told only when they change, not every second.
+  const { onCatches } = p;
+  const trips = rows.flatMap((r) => (r.missed ? [] : r.next.slice(0, 2).map((n) => n.v.trip))).sort().join(" ");
+  const stops = [...new Set(rows.filter((r) => !r.missed).slice(0, MARKED).map((r) => r.place.id))].sort().join(" ");
+  useEffect(() => onCatches(trips ? { trips: trips.split(" "), stops: stops.split(" ") } : null), [onCatches, trips, stops]);
+  useEffect(() => () => onCatches(null), [onCatches]);
+  const done = (ready && p.ready) || now - asked.at > LONG_ENOUGH;
+
+  return (
+    <section className="around">
+      <h2>{p.mine ? "Near you" : "Around here"}<span>Arrives</span></h2>
+      {!p.stops.length ? <p className="note">No {p.only ? `${KIND[p.only]} stops` : "stops"} here. Move the map to find some.</p>
+        : !done ? <p className="note">Checking what's coming…</p>
+        : !rows.length ? <p className="note">Nothing is predicted around here right now.</p> : (
+        <ul className="list arrivals">
+          {rows.map(({ route: id, heads, next, place, missed }) => {
+            const away = awayFrom(place);
+            const route = p.routeById.get(id)!;
+            // With its letter, like the map (100B), unless the times shown are for different branches.
+            const numbers = new Set(next.slice(0, 3).map((n) => lettered(city, route, n.v.pattern.head)));
+            return (
+              <li key={`${id} ${next[0].v.pattern.dir}`}>
+                <button type="button" className="row" onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
+                  <Badge route={route} number={numbers.size === 1 ? [...numbers][0] : null} />
+                  <span className="row-main"><span className="to">to {heads.join(" or ")}</span><small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{cornerOf(place)}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
+                  <span className={`eta${missed ? " eta--missed" : ""}`}>{due(next[0].time - now)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function CityPanel(p: Shared & {
   routes: NetworkRoute[];
   places: Place[];
   vehicles: Snapshot<VehicleRow> | undefined;
   lives: Map<string, Live[]>;
+  near: Mode[];
+  /** The middle of the map while it shows a few streets, or null while it shows the city. */
+  here: [number, number] | null;
+  feeds: Feeds;
+  onCatches: (c: Catches | null) => void;
   only: Mode | null;
   setOnly: (m: Mode | null) => void;
-  locate: Locate;
   query: string;
   setQuery: (q: string) => void;
+  /** Unfolds the panel, so that results have somewhere to go. */
+  open: () => void;
   ready: boolean;
 }) {
   const { query } = p;
-  const [message, setMessage] = useState<string | null>(null);
 
   const onLine = (id: string) => p.lives.get(id)?.filter((v) => v.started).length ?? 0;
   const trains = [...p.lives.keys()].reduce((n, id) => n + onLine(id), 0);
@@ -187,32 +270,51 @@ export function CityPanel(p: Shared & {
     };
   }, [query, p.routes, p.places]);
 
-  const nearby = useMemo(() => {
-    if (!p.me) return null;
-    const { lon, lat } = p.me;
-    return p.places.map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).sort((a, b) => a.m - b.m).slice(0, 5);
-  }, [p.me, p.places]);
+  const hour = Number(clockHour.format(p.now * 1000));
+  // What the map shows up close: the stops around its middle, of the chosen kind.
+  const around = useMemo(() => {
+    if (!p.here) return null;
+    // The rider's own spot, while it is on screen, is a better middle than the map's.
+    const mine = p.me !== null && metres(p.me.lon, p.me.lat, ...p.here) < 800;
+    const [lon, lat] = p.me && mine ? [p.me.lon, p.me.lat] : p.here;
+    const stops = p.places
+      .filter((s) => !p.only || s.routes.some((id) => p.routeById.get(id)?.mode === p.only))
+      // By day, a stop with only night buses has nothing to catch.
+      .filter((s) => hour < 6 || !s.routes.every((id) => /^3\d\d$/.test(p.routeById.get(id)?.short ?? "")))
+      .map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).filter(({ m }) => m < 800).sort((a, b) => a.m - b.m).slice(0, 24).map(({ s }) => s);
+    return { stops, mine };
+  }, [p.here, p.me, p.places, p.only, p.routeById, hour]);
 
-  const placeRow = (s: Place, m?: number) => (
+  const placeRow = (s: Place) => (
     <li key={s.id}>
       <button type="button" className="row" onClick={() => go({ kind: "stop", stop: s.id })}>
         <span className="row-main">{s.name}<Lines ids={s.routes} routeById={p.routeById} /></span>
-        {m !== undefined && <span className="row-side">{formatDistance(m)}</span>}
       </button>
     </li>
   );
-  const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length);
+  const kinds = MODES.filter(([m]) => m !== "streetcar" || p.city.live);
+  const lists = (m: Mode) => !p.only || p.only === m;
+  const local = around && new Set(around.stops.flatMap((s) => [...s.routes, ...s.outside]));
+  const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length && (!local || a[2].some((id) => local.has(id))) && (!p.only || a[2].some((id) => p.routeById.get(id)?.mode === p.only)));
   const closed = new Set(urgent.flatMap((a) => (a[0] === "closed" ? a[2] : [])));
   const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short));
 
   return (
     <>
-      <h1 className="count">{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? `No trains are ${p.city.live ? "running" : "scheduled"} right now` : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
-      {!p.city.live && <p className="note">{planned(p.city, p.routes, p.down)}{p.missing && " Live buses and service alerts aren't available right now."}</p>}
+      <h1 className={`count${!p.missing && (trains || !p.ready) ? " count--told" : ""}`}>{trains ? <><b>{trains}</b> trains {p.city.live ? "running now" : "due to be running now"}</> : p.ready ? `No trains are ${p.city.live ? "running" : "scheduled"} right now` : p.city.live ? "Finding trains…" : "Loading the timetable…"}</h1>
       <div className="find keep">
-        <input type="search" value={query} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
-        {!found && !nearby && <button type="button" onClick={() => void p.locate("show").then(setMessage)} aria-label="Show stops near me">Near me</button>}
+        <input type="search" value={query} onFocus={p.open} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
       </div>
+      {!p.missing && !found && <div className={`modes keep${around ? " modes--local" : ""}`} role="group" aria-label="Show on the map">
+        <button type="button" aria-pressed={!p.only} onClick={() => p.setOnly(null)} title="Trains from far away, then streetcars and buses as you zoom in">
+          <span>Auto</span> {!around && <b>By zoom</b>}
+        </button>
+        {kinds.map(([m, label]) => (
+          <button key={m} type="button" aria-pressed={p.only === m} onClick={() => p.setOnly(p.only === m ? null : m)}>
+            <span><i className={(p.only ? p.only === m : p.near.includes(m)) ? "" : "off"} style={{ "--c": MODE_COLOR[m] } as React.CSSProperties} aria-hidden />{label}</span> {!around && <b>{(m === "subway" ? p.ready || trains : p.vehicles) ? counts[m].toLocaleString("en-CA") : "–"}</b>}
+          </button>
+        ))}
+      </div>}
       {found ? (
         <ul className="list">
           {found.routes.map((r) => (
@@ -228,15 +330,9 @@ export function CityPanel(p: Shared & {
         </ul>
       ) : (
         <>
-          {nearby && (
-            <>
-              <h2>Closest stops</h2>
-              <ul className="list">{nearby.map(({ s, m }) => placeRow(s, m))}</ul>
-            </>
-          )}
-          {message && <p className="note" role="status">{message}</p>}
           <Alerts list={urgent} routeById={p.routeById} now={p.now} showLines />
-          {p.city.agencies.map((a) => ({ a, trains: day.filter((r) => r.mode === "subway" && agencyOf(p.city, r.id) === a) })).filter(({ trains }) => trains.length).map(({ a, trains }) => <Fragment key={a.id}>
+          {around && <Around {...p} {...around} />}
+          {!around && lists("subway") && p.city.agencies.map((a) => ({ a, trains: day.filter((r) => r.mode === "subway" && agencyOf(p.city, r.id) === a) })).filter(({ trains }) => trains.length).map(({ a, trains }) => <Fragment key={a.id}>
           <h2>{p.city.agencies.length > 1 ? a.trains : "Lines"}<span>Trains</span></h2>
           <ul className="list">
             {trains.map((r) => (
@@ -250,7 +346,7 @@ export function CityPanel(p: Shared & {
             ))}
           </ul>
           </Fragment>)}
-          {p.city.live && (
+          {!around && p.city.live && lists("streetcar") && (
             <>
               <h2>Streetcars</h2>
               <div className="chips">
@@ -262,18 +358,10 @@ export function CityPanel(p: Shared & {
               </div>
             </>
           )}
+          {!around && p.only === "bus" && <p className="note">Press a bus on the map, or type its number above.</p>}
+          {!around && lists("subway") && !p.city.live && <p className="note">{planned(p.city, p.routes, p.down)}{p.missing && " Live buses and service alerts aren't available right now."}</p>}
         </>
       )}
-      {!p.missing && <div className="modes" role="group" aria-label="Show on the map">
-        <button type="button" aria-pressed={!p.only} onClick={() => p.setOnly(null)}>
-          <span>All</span> <b>{p.vehicles ? (counts.subway + counts.streetcar + counts.bus).toLocaleString("en-CA") : "–"}</b>
-        </button>
-        {MODES.filter(([m]) => m !== "streetcar" || p.city.live).map(([m, label]) => (
-          <button key={m} type="button" aria-pressed={p.only === m} onClick={() => p.setOnly(p.only === m ? null : m)}>
-            <span><i style={{ background: MODE_COLOR[m] }} aria-hidden />{label}</span> <b>{p.vehicles || m === "subway" ? counts[m].toLocaleString("en-CA") : "–"}</b>
-          </button>
-        ))}
-      </div>}
       <a className="onward" href={`${import.meta.env.BASE_URL}map`}>
         Find a route between two places
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
@@ -355,14 +443,14 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
   const live = place.routes.some((id) => !hasTimetable(p.city, id));
 
   const sorted = arrivalsAt(place, p.lives, p.now).flatMap((g) => (p.routeById.has(g.route) ? [{ ...g, route: p.routeById.get(g.route)! }] : []));
-  const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, place.lon, place.lat));
+  const walk = walkTo(p.me, place);
 
   return (
     <>
       <Back {...p} parent={{ kind: "city" }} />
       <h1>{place.name}</h1>
       <Lines ids={place.routes} routeById={p.routeById} />
-      {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : (
+      {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : !p.me && (
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
       <Alerts list={p.alerts.filter((a) => a[3].some((id) => place.platforms.includes(id)) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
@@ -445,7 +533,7 @@ export function TripPanel(p: Shared & {
   const later = p.lives.filter((o) => o !== v).map((o) => timeAt(o, stopId, p.now)).filter((t): t is number => t !== null && time !== null && t > time).sort((a, b) => a - b).slice(0, 2);
   const at = distanceAt(v.knots, p.now);
   const toStop = v.pattern.dist[v.pattern.stops.indexOf(stopId)] - at;
-  const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, stop.lon, stop.lat));
+  const walk = walkTo(p.me, stop);
   const spare = walk !== null && wait !== null ? wait - walk : null;
 
   const name = (i: number) => p.byStop.get(v.pattern.stops[i])?.name ?? "";
