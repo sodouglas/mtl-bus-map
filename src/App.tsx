@@ -3,7 +3,7 @@ import type L from "leaflet";
 import "./App.css";
 import type { RouteData, SelectedLocation, NearestStop } from "./types";
 import type { CityConfig } from "./cityConfig";
-import { CITY_LIST, DEFAULT_CITY } from "./cityConfig";
+import { CITY_LIST, firstCity } from "./cityConfig";
 import { RouteList } from "./components/RouteList";
 import { SelectedRoutes } from "./components/SelectedRoutes";
 import { MapView } from "./components/MapView";
@@ -15,13 +15,16 @@ import { reverseGeocode } from "./geocoding";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { clearMiddle, showAt } from "./mapVisualLayout";
 import { AppearanceButton } from "./live/Appearance";
+import { CityPicker } from "./live/CityPicker";
 import { useNow } from "./live/data";
 import { Falling } from "./live/Falling";
 import { PHONE, swipeable } from "./live/swipe";
 import { useLooks, type Looks } from "./live/theme";
+import { hashOf } from "./live/view";
 import { WELCOME_DISMISSED_KEY, WELCOME_SLIDES } from "./welcomeSlides";
 
 const DEFAULT_RADIUS = 200;
+const CHOICES = CITY_LIST.map((c) => ({ id: c.live.id, name: c.name, agencies: c.agency }));
 
 const SELECTION_PALETTE = [
   "#E63946",
@@ -44,7 +47,7 @@ function Appearance({ city, looks }: { city: CityConfig; looks: Looks }) {
 }
 
 export default function App() {
-  const [city, setCity] = useState<CityConfig>(DEFAULT_CITY);
+  const [city, setCity] = useState<CityConfig>(firstCity);
   const [routes, setRoutes] = useState<RouteData[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -136,6 +139,8 @@ export default function App() {
     setLoading(true);
     setError(null);
     setCity(next);
+    // So that a reload, or a shared address, opens the same city.
+    history.replaceState(history.state, "", hashOf({ kind: "city" }, next.live));
     setRoutes([]);
     setSelectedIds(new Set());
     setOrigin(null);
@@ -356,6 +361,7 @@ export default function App() {
         ? `No routes within ${radius} m`
         : "Find routes near a place";
   const { live } = city;
+  const liveMap = `${import.meta.env.BASE_URL}${hashOf({ kind: "city" }, live)}`;
   const { sky } = looks;
 
   return (
@@ -386,12 +392,8 @@ export default function App() {
       {sky && (sky.rain > 0 || sky.snow > 0) && <Falling rain={sky.rain} snow={sky.snow} dark={looks.theme === "dark"} />}
       <Credits city={city} />
       <header className="top">
-        <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>
-        <div className="cities" role="group" aria-label="City">
-          {CITY_LIST.map((c) => (
-            <button key={c.id} type="button" aria-pressed={c === city} onClick={() => handleCityChange(c)}>{c.name}</button>
-          ))}
-        </div>
+        <a className="brand" href={liveMap} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>
+        <CityPicker cities={CHOICES} city={live.id} onPick={(id) => handleCityChange(CITY_LIST.find((c) => c.live.id === id)!)} />
         <Appearance city={city} looks={looks} />
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
@@ -449,7 +451,7 @@ export default function App() {
           />
         </div>
       </main>
-      <MapDock locate={locate} zoom={(by) => map?.setZoom(map.getZoom() + by)} onHelp={() => setWelcomeOpen(true)} />
+      <MapDock liveMap={liveMap} locate={locate} zoom={(by) => map?.setZoom(map.getZoom() + by)} onHelp={() => setWelcomeOpen(true)} />
       {welcomeOpen && <WelcomeModal slides={WELCOME_SLIDES} onDismiss={dismissWelcome} note="Map data © OpenStreetMap contributors" />}
     </div>
   );

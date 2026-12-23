@@ -7,10 +7,11 @@ import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type Ci
 import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, basisOf, distanceAt, metres, statusOf, timeAt, type Basis, type Gap, type Live } from "./motion";
-import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
+import { formatDistance, hasSchedule, MODE_COLOR } from "./facts";
+import type { Camera } from "./scene";
 import { asSigned, cornerOf, headed, lettered, signOf, withoutWay, type Place } from "./stations";
 import { goBack, swap } from "./trail";
-import { go, parseCity, parseView, type View } from "./view";
+import { go, hashOf, parseCity, parseView, type View } from "./view";
 import { zoned } from "./zone";
 
 export interface Me {
@@ -398,7 +399,7 @@ export function CityPanel(p: Shared & {
           {!around && lists("subway") && !p.city.live && <p className="note">{planned(p.city, p.routes, p.down)}{p.missing && " Live buses and service alerts aren't available right now."}</p>}
         </>
       )}
-      {p.city.routeMap && <a className="onward" href={`${import.meta.env.BASE_URL}map`}>
+      {p.city.routeMap && <a className="onward" href={`${import.meta.env.BASE_URL}map${hashOf({ kind: "city" }, p.city)}`}>
         Find a route between two places
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
       </a>}
@@ -599,7 +600,9 @@ export function TripPanel(p: Shared & {
     ? "Movement since its last GPS report is estimated."
     : v.gpsAt
     ? `Its last GPS report is ${ago(p.now - v.gpsAt).replace(" ago", "")} old, so this is where it should be by now.`
-    : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`;
+    : v.offRoute
+    ? `Its GPS isn't on the route right now, so the map shows its last GPS report. Its stops and times are ${agency}'s predictions.`
+    : `${agency} doesn't share GPS for this ${kind}. Its position is worked out from ${agency}'s predicted arrivals.`;
   const eta = nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : null;
 
   const neighbour = (label: string, n: Neighbour | null) => n && (
