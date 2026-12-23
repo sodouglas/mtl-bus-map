@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pattern, RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
-import { along, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
+import { along, basisOf, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
 
 // A street running due east for 3 km, then the same street back west.
 const LAT = 43.65;
@@ -99,4 +99,11 @@ test("only a recent GPS report counts as live", () => {
   assert.equal(hasFreshGps({ gpsAt: 1000 }, 1050), true);
   assert.equal(hasFreshGps({ gpsAt: 1000 }, 1121), false);
   assert.equal(hasFreshGps({ gpsAt: null }, 1050), false);
+});
+
+test("a vehicle is live, predicted or scheduled, never two of them", () => {
+  assert.equal(basisOf({ gpsAt: 1000 }, 1050), "live");
+  assert.equal(basisOf({ gpsAt: 1000 }, 1121), "predicted");
+  assert.equal(basisOf({ gpsAt: null }, 1050), "predicted");
+  assert.equal(basisOf({ gpsAt: null, scheduled: true }, 1050), "scheduled");
 });
