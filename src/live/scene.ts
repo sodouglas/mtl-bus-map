@@ -7,6 +7,7 @@ import type { Arrivals } from "./arrivals";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
+import { NEAR, isLocal, nearness } from "./nearness";
 import { asSigned, headed, repeats, signOf, type Place } from "./stations";
 import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
@@ -123,6 +124,10 @@ export class Scene {
   onCamera: (c: Camera) => void = () => undefined;
   /** The compass: called with the map's bearing whenever it turns. */
   onTurn: (bearing: number) => void = () => undefined;
+  /** Called with the kinds of vehicle that the map is close enough to show, when that changes. */
+  onNear: (modes: Mode[]) => void = () => undefined;
+  /** Called when the map comes to rest: the middle of its clear part once it shows a few streets, or null while it shows the city. */
+  onHere: (at: [number, number] | null) => void = () => undefined;
   /** Looks up what is coming to a stop. */
   arrivals: (p: Place) => Promise<Arrivals[]> = () => Promise.resolve([]);
   /** Looks up the paths that a route's running trips take. */
@@ -141,6 +146,9 @@ export class Scene {
   private trains: { route: string; live: Live; color: string }[] = [];
   /** The one kind of vehicle to show while no route is open, or null for all. */
   private only: Mode | null = null;
+  /** While a stop is open: the routes that serve it. Other buses and streetcars step aside. */
+  private serving: Set<string> | null = null;
+  private inView = "";
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
@@ -185,7 +193,7 @@ export class Scene {
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
       style: mapStyle(theme),
-      center: city.centre,
+      center: (container.clientWidth < 768 && city.phoneCentre) || city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       ...CITY_ANGLE,
       maxPitch: 72,
@@ -198,6 +206,12 @@ export class Scene {
     credit?.classList.add("maplibregl-compact");
     credit?.classList.remove("maplibregl-compact-show");
     credit?.removeAttribute("open");
+    this.map.on("zoom", () => this.tellNear());
+    this.map.on("moveend", () => {
+      if (this.camera !== "free") return;
+      const at = this.map.unproject(this.clearMiddle());
+      this.onHere(isLocal(this.map.getZoom()) ? [at.lng, at.lat] : null);
+    });
     this.map.on("rotate", () => this.onTurn(this.map.getBearing()));
 
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
@@ -242,7 +256,7 @@ export class Scene {
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const look = LAYERS[this.theme];
-    this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": ["match", ["get", "mode"], "bus", 0.3, 0.65] } }, "buildings");
+    this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": this.networkOpacity() } }, "buildings");
     for (const from of ["network", "focus"]) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
       this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": look.bed, "line-width": wide(6, 20) } }, "buildings");
@@ -255,7 +269,7 @@ export class Scene {
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
-    dot("live-stops", "stops", 14.5);
+    dot("live-stops", "stops", 15);
     dot("focus-stops", "focus-stops", 11.5);
     this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
 
@@ -332,7 +346,7 @@ export class Scene {
     this.whenReady(() =>
       this.source("network").setData(
         // Night routes duplicate day ones, so the city view leaves them out.
-        lines(sorted.filter((r) => !/^3\d\d$/.test(r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? r.color : MODE_COLOR[r.mode], mode: r.mode })))),
+        lines(sorted.filter((r) => !/^3\d\d$/.test(r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? r.color : MODE_COLOR[r.mode], mode: r.mode, route: r.id })))),
       ),
     );
   }
@@ -417,16 +431,43 @@ export class Scene {
     this.trains = trains;
   }
 
-  setOnly(mode: Mode | null): void {
+  /** `serving` is for an open stop: only its routes' vehicles and lines are shown, however far the map is zoomed out. */
+  setShown(mode: Mode | null, serving: string[] | null): void {
     this.only = mode;
+    this.serving = serving && new Set(serving);
     this.whenReady(() => {
-      this.map.setFilter("network", ["all", ["!=", ["get", "mode"], "subway"], mode ? ["==", ["get", "mode"], mode] : true]);
+      this.map.setFilter("network", ["all", ["!=", ["get", "mode"], "subway"], mode ? ["==", ["get", "mode"], mode] : true, serving ? ["in", ["get", "route"], ["literal", serving]] : true] as never);
+      this.map.setPaintProperty("network", "line-opacity", this.networkOpacity());
+      this.tellNear();
       this.filterStations();
       for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
     });
   }
 
   private shows = (mode: Mode) => !this.only || this.only === mode;
+
+  /**
+   * How much of a street vehicle to show, 0 to 1. From far away, hundreds of buses say nothing a rider
+   * can use, so unless they are asked for they grow in as the map gets close enough to tell them apart.
+   */
+  private presence(mode: Mode, route: string): number {
+    if (!this.shows(mode) || (this.serving && !this.serving.has(route))) return 0;
+    return this.only || this.serving ? 1 : nearness(mode, this.map.getZoom());
+  }
+
+  /** Lines on the street come and go with their vehicles, except that streetcar tracks stay as a faint hint. */
+  private networkOpacity() {
+    const by = (streetcar: number, bus: number) => ["match", ["get", "mode"], "bus", bus, streetcar];
+    if (this.only || this.serving) return by(0.65, 0.3) as never;
+    return ["interpolate", ["linear"], ["zoom"], NEAR.streetcar[0], by(0.3, 0), NEAR.streetcar[1], by(0.65, 0), NEAR.bus[0], by(0.65, 0), NEAR.bus[1], by(0.65, 0.3)] as never;
+  }
+
+  private tellNear(): void {
+    const modes = (["subway", "streetcar", "bus"] as const).filter((m) => nearness(m, this.map.getZoom()) > 0);
+    if (modes.join() === this.inView) return;
+    this.inView = modes.join();
+    this.onNear(modes);
+  }
 
   private linesShown = () => !this.focus && this.shows("subway");
 
@@ -508,6 +549,13 @@ export class Scene {
       : { top: 70, bottom: box.bottom - over.bar.top + 40, left: over.panel.right - box.left + 50, right: 70 };
   }
 
+  /** The middle of the part that no panel covers, in pixels. */
+  private clearMiddle(): [number, number] {
+    const { clientWidth: w, clientHeight: h } = this.map.getContainer();
+    const { top, bottom, left, right } = this.padding();
+    return [(w + left - right) / 2, (h + top - bottom) / 2];
+  }
+
   private fit(bounds: maplibregl.LngLatBounds, opts: { pitch: number; bearing: number; maxZoom: number }): void {
     if (bounds.isEmpty()) return;
     // cameraForBounds adds the map's own padding (left by "ride along") to ours,
@@ -586,16 +634,15 @@ export class Scene {
     this.setCamera("free");
     const phone = this.map.getContainer().clientWidth < 768;
     const { top, bottom } = this.padding();
-    this.rise({ ...CITY_ANGLE, center: this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 } }, instantly);
+    this.rise({ ...CITY_ANGLE, center: (phone && this.city.phoneCentre) || this.city.centre, zoom: this.city.zoom[phone ? 1 : 0], offset: [0, phone ? (top - bottom) / 2 : 0], padding: { top: 0, bottom: 0, left: 0, right: 0 } }, instantly);
   }
 
   /** Back to the city's usual angle above the same spot, when there is no earlier look to return to. */
   riseHere(): void {
     this.setCamera("free");
-    const { clientWidth: w, clientHeight: h } = this.map.getContainer();
     const { top, bottom, left, right } = this.padding();
     const offset: [number, number] = [(left - right) / 2, (top - bottom) / 2];
-    const center = this.map.unproject([w / 2 + offset[0], h / 2 + offset[1]]);
+    const center = this.map.unproject(this.clearMiddle());
     this.rise({ ...CITY_ANGLE, center, zoom: Math.min(this.map.getZoom(), 13.5), offset, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
   }
 
@@ -759,13 +806,14 @@ export class Scene {
     } else {
       const mpp = metresPerPixel(this.map) * this.shrink();
       for (const m of this.movers.values()) {
-        if (!this.shows(m.mode)) continue;
+        const grown = this.presence(m.mode, m.route);
+        if (!grown) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
         const { faded, lift } = this.stands(m.route, m.trip);
         const [long, slim] = this.least(m.mode, lift);
-        const length = Math.max(n * len, long * mpp);
-        const width = Math.max(wide, slim * mpp);
+        const length = Math.max(n * len, long * mpp) * grown;
+        const width = Math.max(wide, slim * mpp) * grown;
         const tall = height * Math.min(width / wide, 6);
         const turn = (m.bearing * Math.PI) / 180;
         const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];

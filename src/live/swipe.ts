@@ -3,7 +3,7 @@
  * is laid out and its height is set by hand. The parts that stay on the small card slide between
  * their two places and the rest fades, so nothing jumps when either layout takes over.
  */
-const PHONE = "(max-width: 767px)";
+export const PHONE = "(max-width: 767px)";
 const SMALL = "panel--small";
 const STAYS = "h1, .keep";
 /** A flick this fast (px per ms) decides by itself. Slower than that, the nearer end wins. */

@@ -9,7 +9,7 @@ import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } fro
 import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces, type Place } from "./stations";
-import { swipeable } from "./swipe";
+import { PHONE, swipeable } from "./swipe";
 import { useTheme, type Theme } from "./theme";
 import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
@@ -44,6 +44,10 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   const [query, setQuery] = useState("");
   /** The one kind of vehicle on the map, or null for all of them. */
   const [only, setOnly] = useState<Mode | null>(null);
+  /** The kinds the map is close enough to show when none is picked. */
+  const [near, setNear] = useState<Mode[]>(["subway"]);
+  /** The middle of the map while it shows a few streets, or null while it shows the city. */
+  const [here, setHere] = useState<[number, number] | null>(null);
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
@@ -88,6 +92,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   useEffect(() => {
     const s = new Scene(box.current!, city, firstTheme);
     s.onCamera = setCamera;
+    s.onNear = setNear;
+    s.onHere = setHere;
     s.onTurn = (deg) => needle.current?.style.setProperty("rotate", `${-deg}deg`);
     s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
     s.arrivals = (place) => arrivals(city, place, Date.now() / 1000);
@@ -124,7 +130,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   // A stop the rider opens must show what serves it, even if they had picked another kind.
   const opened = view.kind === "stop" ? byStop.get(view.stop) : undefined;
   const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
-  useEffect(() => scene?.setOnly(mode), [scene, mode]);
+  useEffect(() => scene?.setShown(mode, opened ? [...opened.routes, ...opened.outside] : null), [scene, mode, opened]);
 
   // The main agency's buses and streetcars. The others' trains are placed by `lives`.
   const vehicles = feeds.data[`/${main.id}/vehicles`] as Snapshot<VehicleRow> | undefined;
@@ -258,13 +264,13 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
     scroll.current = 0;
   }, [page, ready, canPlace]);
 
-  // Folded to a card, for this page only: opening something else shows all of it.
-  const [folded, setFolded] = useState<string | null>(null);
-  const small = folded === page;
+  // Folded to a card or not, by page. A phone starts with the city folded, so the map comes first.
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => ({ city: matchMedia(PHONE).matches }));
+  const small = folds[page] ?? false;
   const swipe = useRef<ReturnType<typeof swipeable> | null>(null);
   useEffect(() => {
     if (!panel.current) return;
-    const s = swipeable(panel.current, (small) => setFolded(small ? page : null));
+    const s = swipeable(panel.current, (small) => setFolds((f) => ({ ...f, [page]: small })));
     swipe.current = s;
     return () => s.stop();
   }, [page]);
@@ -303,7 +309,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} only={only} setOnly={setOnly} query={query} setQuery={setQuery} locate={locate} ready={ready} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} near={near} here={here} only={only} setOnly={setOnly} query={query} setQuery={setQuery} open={() => setFolds((f) => ({ ...f, city: false }))} ready={ready} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (
