@@ -38,6 +38,12 @@ const minutes = (s: number) => Math.max(0, Math.floor(s / 60));
 const due = (s: number) => (shownMinutes(s) ? `${shownMinutes(s)} min` : "now");
 /** Streets aren't straight lines: 1.3 is a common detour factor, 1.25 m/s an easy pace. */
 const walkSeconds = (m: number) => (m * 1.3) / 1.25;
+/** Metres. Past this the rider is looking around, not about to walk there, so nothing is timed for them. */
+const WALKABLE = 2500;
+const walkTo = (me: Me | null, p: Place) => {
+  const m = me ? metres(me.lon, me.lat, p.lon, p.lat) : Infinity;
+  return m < WALKABLE ? walkSeconds(m) : null;
+};
 
 const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
 const clockHour = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", hourCycle: "h23" });
@@ -171,7 +177,7 @@ export interface Catches {
 }
 
 /** What can be caught around the middle of the map. `stops` are nearest first. */
-function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (c: Catches | null) => void }) {
+function Around(p: Shared & { stops: Place[]; /** The list is about the rider's own spot, not a place they are looking at from afar. */ mine: boolean; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (c: Catches | null) => void }) {
   const { city, now, me } = p;
   const wanted = (id: string) => {
     const r = p.routeById.get(id);
@@ -187,11 +193,8 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
   if (asked.ids !== ids) setAsked({ ids, at: now });
 
   const all = new Map([...p.lives, ...lives].filter(([id]) => wanted(id)));
-  /** Metres from the rider, unless they are looking at another part of the city. */
-  const awayFrom = (s: Place) => {
-    const m = me ? metres(me.lon, me.lat, s.lon, s.lat) : Infinity;
-    return m < 5000 ? m : null;
-  };
+  // Exploring somewhere else, how far it is from the rider doesn't matter: nothing is out of reach.
+  const awayFrom = (s: Place) => (me && p.mine ? metres(me.lon, me.lat, s.lon, s.lat) : null);
   const rows = arrivalsAround(p.stops, all, now, (s) => walkSeconds(awayFrom(s) ?? 0)).slice(0, 14);
   // The map marks the same vehicles and stops. Told only when they change, not every second.
   const { onCatches } = p;
@@ -203,7 +206,7 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
 
   return (
     <section className="around">
-      <h2>Around here<span>Arrives</span></h2>
+      <h2>{p.mine ? "Near you" : "Around here"}<span>Arrives</span></h2>
       {!p.stops.length ? <p className="note">No {p.only ? `${KIND[p.only]} stops` : "stops"} here. Move the map to find some.</p>
         : !done ? <p className="note">Checking what's coming…</p>
         : !rows.length ? <p className="note">Nothing is predicted around here right now.</p> : (
@@ -269,12 +272,14 @@ export function CityPanel(p: Shared & {
   const around = useMemo(() => {
     if (!p.here) return null;
     // The rider's own spot, while it is on screen, is a better middle than the map's.
-    const [lon, lat] = p.me && metres(p.me.lon, p.me.lat, ...p.here) < 800 ? [p.me.lon, p.me.lat] : p.here;
-    return p.places
+    const mine = p.me !== null && metres(p.me.lon, p.me.lat, ...p.here) < 800;
+    const [lon, lat] = p.me && mine ? [p.me.lon, p.me.lat] : p.here;
+    const stops = p.places
       .filter((s) => !p.only || s.routes.some((id) => p.routeById.get(id)?.mode === p.only))
       // By day, a stop with only night buses has nothing to catch.
       .filter((s) => hour < 6 || !s.routes.every((id) => /^3\d\d$/.test(p.routeById.get(id)?.short ?? "")))
       .map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).filter(({ m }) => m < 800).sort((a, b) => a.m - b.m).slice(0, 24).map(({ s }) => s);
+    return { stops, mine };
   }, [p.here, p.me, p.places, p.only, p.routeById, hour]);
 
   const placeRow = (s: Place) => (
@@ -286,7 +291,7 @@ export function CityPanel(p: Shared & {
   );
   const kinds = MODES.filter(([m]) => m !== "streetcar" || p.city.live);
   const lists = (m: Mode) => !p.only || p.only === m;
-  const local = around && new Set(around.flatMap((s) => [...s.routes, ...s.outside]));
+  const local = around && new Set(around.stops.flatMap((s) => [...s.routes, ...s.outside]));
   const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length && (!local || a[2].some((id) => local.has(id))) && (!p.only || a[2].some((id) => p.routeById.get(id)?.mode === p.only)));
   const closed = new Set(urgent.flatMap((a) => (a[0] === "closed" ? a[2] : [])));
   const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short));
@@ -323,7 +328,7 @@ export function CityPanel(p: Shared & {
       ) : (
         <>
           <Alerts list={urgent} routeById={p.routeById} now={p.now} showLines />
-          {around && <Around {...p} stops={around} />}
+          {around && <Around {...p} {...around} />}
           {!around && lists("subway") && p.city.agencies.map((a) => ({ a, trains: day.filter((r) => r.mode === "subway" && agencyOf(p.city, r.id) === a) })).filter(({ trains }) => trains.length).map(({ a, trains }) => <Fragment key={a.id}>
           <h2>{p.city.agencies.length > 1 ? a.trains : "Lines"}<span>Trains</span></h2>
           <ul className="list">
@@ -435,14 +440,14 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
   const live = place.routes.some((id) => !hasTimetable(p.city, id));
 
   const sorted = arrivalsAt(place, p.lives, p.now).flatMap((g) => (p.routeById.has(g.route) ? [{ ...g, route: p.routeById.get(g.route)! }] : []));
-  const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, place.lon, place.lat));
+  const walk = walkTo(p.me, place);
 
   return (
     <>
       <Back {...p} parent={{ kind: "city" }} />
       <h1>{place.name}</h1>
       <Lines ids={place.routes} routeById={p.routeById} />
-      {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : (
+      {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : !p.me && (
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
       <Alerts list={p.alerts.filter((a) => a[3].some((id) => place.platforms.includes(id)) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
@@ -525,7 +530,7 @@ export function TripPanel(p: Shared & {
   const later = p.lives.filter((o) => o !== v).map((o) => timeAt(o, stopId, p.now)).filter((t): t is number => t !== null && time !== null && t > time).sort((a, b) => a - b).slice(0, 2);
   const at = distanceAt(v.knots, p.now);
   const toStop = v.pattern.dist[v.pattern.stops.indexOf(stopId)] - at;
-  const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, stop.lon, stop.lat));
+  const walk = walkTo(p.me, stop);
   const spare = walk !== null && wait !== null ? wait - walk : null;
 
   const name = (i: number) => p.byStop.get(v.pattern.stops[i])?.name ?? "";
