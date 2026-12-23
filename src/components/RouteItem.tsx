@@ -1,66 +1,29 @@
+import type { CSSProperties } from "react";
 import type { RouteData } from "../types";
+import { RouteBadge } from "./RouteBadge";
 
 interface Props {
   route: RouteData;
-  selected: boolean;
-  colorOverride?: string;
-  onToggle: (id: string) => void;
-  highlighted?: boolean;
-  onHighlightRoute?: (id: string | null) => void;
-  showAgency?: boolean;
+  /** Its colour on the map while it is drawn there. */
+  color?: string;
+  pressed: boolean;
+  onPress: (id: string) => void;
+  showAgency: boolean;
 }
 
-export function RouteItem({ route, selected, colorOverride, onToggle, highlighted, onHighlightRoute, showAgency }: Props) {
-  const dotColor = colorOverride ?? route.color;
-  const className = `route-item${selected ? " route-item--selected" : ""}${highlighted ? " route-item--highlighted" : ""}`;
-
-  const label = (
-    <span className="route-label">
-      <strong>{route.routeNumber}</strong>
-      {showAgency && route.agency ? (
-        <span className="route-agency-badge">{route.agency}</span>
-      ) : null}
-      {route.direction ? ` ${route.direction}` : ""}
-      {route.name && route.routeType !== "metro" && route.routeType !== "train" ? (
-        <small> {route.name}</small>
-      ) : null}
-    </span>
-  );
-
-  if (onHighlightRoute) {
-    return (
-      <div
-        className={className}
-        style={
-          colorOverride
-            ? ({ "--item-color": colorOverride } as React.CSSProperties)
-            : undefined
-        }
-        onClick={() => onHighlightRoute(route.id)}
-      >
-        <span className="route-color-dot" style={{ backgroundColor: dotColor }} />
-        {label}
-      </div>
-    );
-  }
-
+export function RouteItem({ route, color, pressed, onPress, showAgency }: Props) {
+  const metro = route.routeType === "metro";
+  // A metro line's name only repeats its number, and some agencies give the direction as the name.
+  const named = !metro && route.routeType !== "train" && route.name && route.name !== route.direction;
+  const main = named ? route.name : route.direction || route.name;
+  const small = [showAgency && !metro && route.agency, named && route.direction].filter(Boolean).join(" · ");
   return (
-    <label
-      className={className}
-      style={
-        colorOverride
-          ? ({ "--item-color": colorOverride } as React.CSSProperties)
-          : undefined
-      }
-    >
-      <input
-        type="checkbox"
-        checked={selected}
-        onChange={() => onToggle(route.id)}
-        className="sr-only"
-      />
-      <span className="route-color-dot" style={{ backgroundColor: dotColor }} />
-      {label}
-    </label>
+    <li>
+      <button type="button" className="row" aria-pressed={pressed} onClick={() => onPress(route.id)}>
+        <RouteBadge route={route} />
+        <span className="row-main">{main}{small && <small>{small}</small>}</span>
+        <i className="swatch" aria-hidden style={color ? ({ "--c": color } as CSSProperties) : undefined} />
+      </button>
+    </li>
   );
 }

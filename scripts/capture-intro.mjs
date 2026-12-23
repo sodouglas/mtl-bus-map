@@ -5,13 +5,13 @@
  *   node scripts/capture-intro.mjs http://localhost:5173 [page]
  *
  * Needs Playwright (with Chromium) resolvable through NODE_PATH or node_modules,
- * the route data files, and access to the OpenStreetMap tile servers.
+ * the route data files, and access to tiles.openfreemap.org.
  *
  * Place search is stubbed with the fixed PLACES below, so captures are
  * repeatable and do not depend on the Photon geocoder.
  *
- * The `live` page also needs its TTC API to answer, and WebGL (software
- * rendering is enough). It picks a real trip when it runs, so its pictures
+ * Both pages need WebGL (software rendering is enough). The `live` page also
+ * needs its TTC API to answer. It picks a real trip when it runs, so its pictures
  * differ from run to run: look at them before committing.
  *
  * To add another page, add an entry to PAGES with its own `shots` function.
@@ -224,20 +224,12 @@ async function liveShots(page, variant) {
   await save(page, "live-route", variant, mobile ? clear : whole);
 }
 
-/** Waits for map tiles and animations to finish. */
-async function settle(page) {
-  await page.waitForTimeout(900);
-  await page.waitForFunction(
-    () => [...document.querySelectorAll("img.leaflet-tile")].every((t) => t.complete && t.naturalWidth),
-    null,
-    { timeout: 30000 },
-  );
-  await page.waitForTimeout(500);
-}
+/** Waits for the map and its animations. */
+const settle = (page) => rest(page, 2500);
 
 async function pickPlace(page, placeholder, query) {
   await page.getByPlaceholder(placeholder).fill(query);
-  await page.locator(".location-search-dropdown-item").first().click();
+  await page.locator(".location-search .row").first().click();
   await settle(page);
 }
 
@@ -273,7 +265,9 @@ async function frame(page, colours, target, levels) {
   };
   await drag(page, await middle(), target);
   for (let i = 0; i < levels; i++) {
-    await page.locator(".leaflet-control-zoom-in").click();
+    // The phone layout has no zoom buttons.
+    await page.locator(".map").press("Equal");
+    await page.locator(".map").blur();
     await settle(page);
     await drag(page, await middle(), target);
   }
@@ -310,47 +304,37 @@ async function save(page, id, variant, clip) {
 
 async function mapShots(page, variant) {
   const mobile = variant === "mobile";
-  const panelToggle = page.locator(".sidebar-toggle");
-  await page.waitForSelector(".lsp", { timeout: 30000 });
+  await page.waitForSelector(".all .row", { timeout: 30000, state: "attached" });
+  if (mobile) await page.locator(".fold").click();
   await settle(page);
 
   // 1. One place: every line passing nearby.
   await pickPlace(page, "Search a location...", "mont-royal");
   if (mobile) {
     await frame(page, [BLUE], { x: 195, y: 225 }, 1);
-    await save(page, "nearby", variant, { x: 0, y: 128, width: 390, height: 292.5 });
+    await save(page, "nearby", variant, { x: 0, y: 92, width: 390, height: 292.5 });
   } else {
     await frame(page, [BLUE], { x: 565, y: 270 }, 1);
     await save(page, "nearby", variant, { x: 0, y: 0, width: 720, height: 540 });
   }
 
   // 2. Two places: single lines that serve both.
-  await page.locator(".lsp-add-dest").click();
+  await page.locator(".lsp-more").click();
   await pickPlace(page, "Destination...", "jean-talon");
+  // Crop for phones: some map, the bottom bar and the top of the panel.
   if (mobile) {
-    // Collapse the sheet and open the list of selected routes.
-    await panelToggle.click();
-    await page.locator(".sidebar-badge-count").click();
-    await settle(page);
-  }
-  // Crop for phones: the map above the list, plus the top of the list.
-  const listCrop = async () => {
-    const list = await page.locator(".selected-island-content").boundingBox();
-    return { x: 0, y: Math.max(0, list.y - 180), width: 390, height: 292.5 };
-  };
-  if (mobile) {
-    const { y } = await listCrop();
-    await frame(page, [BLUE, RED], { x: 195, y: y + 95 }, 2);
-    await save(page, "direct", variant, await listCrop());
+    const crop = await sheetCrop(page, null, 200);
+    await frame(page, [BLUE, RED], { x: 195, y: crop.y + 70 }, 1);
+    await save(page, "direct", variant, crop);
   } else {
-    await frame(page, [BLUE, RED], { x: 615, y: 385 }, 2);
-    await save(page, "direct", variant, { x: 0, y: 56, width: 880, height: 660 });
+    await frame(page, [BLUE, RED], { x: 615, y: 330 }, 2);
+    await save(page, "direct", variant, { x: 0, y: 0, width: 880, height: 660 });
   }
 
   // 3. One line picked out, with its stops.
-  await page.locator(".show-stops-toggle").click();
+  await page.locator(".show-stops").click();
   // The last bus in the list is drawn on top, so its colour stays readable.
-  const last = page.locator(".selected-island-items .route-item").last();
+  const last = page.locator(".chosen .row").last();
   await last.scrollIntoViewIfNeeded();
   await last.click();
   await settle(page);
@@ -358,21 +342,25 @@ async function mapShots(page, variant) {
     page,
     "direction",
     variant,
-    mobile ? await listCrop() : { x: 0, y: 180, width: 720, height: 540 },
+    mobile ? await sheetCrop(page, ".chosen", 200) : { x: 0, y: 180, width: 720, height: 540 },
   );
 }
+
+/** WebGL without a graphics card. */
+const WEBGL = { args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] };
 
 const PAGES = {
   map: {
     path: "map.html",
     storage: { "routely-welcome-dismissed-v2": "1" },
+    launch: WEBGL,
+    context: { colorScheme: "dark" },
     shots: mapShots,
   },
   live: {
     path: "",
     storage: { "routely-live-intro-dismissed-v1": "1" },
-    // WebGL without a graphics card.
-    launch: { args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] },
+    launch: WEBGL,
     context: { colorScheme: "dark", geolocation: METRO_TORONTO, permissions: ["geolocation"] },
     shots: liveShots,
   },

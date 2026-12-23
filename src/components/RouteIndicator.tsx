@@ -26,12 +26,14 @@ export function RouteIndicator({
 
     const measure = () => {
       const cRect = container.getBoundingClientRect();
+      // The field itself: its row also holds the results while searching.
+      const field = (row: HTMLDivElement) => (row.querySelector(".field") ?? row).getBoundingClientRect();
       if (originInputRef.current) {
-        const r = originInputRef.current.getBoundingClientRect();
+        const r = field(originInputRef.current);
         setOriginY(r.top + r.height / 2 - cRect.top);
       }
       if (destInputRef.current) {
-        const r = destInputRef.current.getBoundingClientRect();
+        const r = field(destInputRef.current);
         setDestY(r.top + r.height / 2 - cRect.top);
       }
     };

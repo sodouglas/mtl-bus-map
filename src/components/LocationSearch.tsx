@@ -69,10 +69,10 @@ export function LocationSearch({
   if (hasLocation) {
     return (
       <div className="location-search">
-        <div className="location-pill">
-          <span className="location-pill-text">{locationName}</span>
+        <div className="field location-pill">
+          <span title={locationName}>{locationName}</span>
           <button
-            className="location-pill-clear"
+            className="location-clear"
             onClick={onClear}
             aria-label="Clear location"
           >
@@ -87,7 +87,8 @@ export function LocationSearch({
     <div className="location-search">
       <input
         type="search"
-        className="location-search-input"
+        className="field"
+        aria-label={placeholder.replace(/\.+$/, "")}
         placeholder={placeholder}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -96,7 +97,7 @@ export function LocationSearch({
       />
       {query && (
         <button
-          className="location-search-clear"
+          className="location-clear"
           onClick={() => {
             setQuery("");
             setResults([]);
@@ -108,14 +109,15 @@ export function LocationSearch({
         </button>
       )}
       {loading && query.length >= 3 && (
-        <div className="location-search-loading">Searching...</div>
+        <div className="note" role="status">Searching...</div>
       )}
       {displayOpen && (
-        <ul className="location-search-dropdown">
+        <ul className="list">
           {displayResults.map((r) => (
             <li key={r.placeId}>
               <button
-                className="location-search-dropdown-item"
+                type="button"
+                className="row"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => handleSelect(r)}
               >
