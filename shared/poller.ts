@@ -6,7 +6,7 @@
  * twice at the same time, and errors back off instead of retrying in a loop.
  */
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import type { AlertRow, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
+import type { AlertRow, Delay, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -20,6 +20,8 @@ export interface Agency {
   prefix: string;
   /** Every vehicle it reports is rapid transit. */
   onlyTrains?: boolean;
+  /** It says how late a train is, not when it arrives, so its cancellations matter too: the timetable fills in the rest. */
+  delays?: boolean;
   alerts: (bytes: Uint8Array, now: number) => Snapshot<AlertRow>;
   /** Set when it needs a key that this server doesn't have. */
   missingKey?: boolean;
@@ -77,6 +79,7 @@ export const exo = (key: string | undefined): Agency => {
     headers: { "Ocp-Apim-Subscription-Key": key?.trim() ?? "" },
     prefix: "X",
     onlyTrains: true,
+    delays: true,
     alerts: (bytes) => decodeAlerts(bytes, (id) => `X${id}`, (id) => `X${id}`),
     missingKey: !key?.trim(),
   };
@@ -119,22 +122,34 @@ function decodeVehicles(bytes: Uint8Array, prefix: string): Snapshot<VehicleRow>
   return { t: Number(feed.header.timestamp), rows };
 }
 
-function decodeTrips(bytes: Uint8Array, prefix: string): Snapshot<TripRow> {
+/** Decoded messages answer 0 for a delay that was never sent. */
+const delayOf = (e: object | null | undefined) => (e && Object.hasOwn(e, "delay") ? Number((e as { delay: number }).delay) : null);
+
+function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapshot<TripRow> {
   const feed = FeedMessage.decode(bytes);
   const { SKIPPED, NO_DATA } = GtfsRealtimeBindings.transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship;
   const { CANCELED } = GtfsRealtimeBindings.transit_realtime.TripDescriptor.ScheduleRelationship;
   const rows: TripRow[] = [];
   for (const { tripUpdate: u } of feed.entity) {
-    if (!u?.trip.tripId || !u.trip.routeId || u.trip.scheduleRelationship === CANCELED) continue;
-    const calls: Prediction[] = [];
-    for (const s of u.stopTimeUpdate ?? []) {
-      const time = Number(s.arrival?.time ?? s.departure?.time ?? 0);
-      if (!time || s.stopSequence == null || s.scheduleRelationship === SKIPPED || s.scheduleRelationship === NO_DATA) continue;
-      calls.push([s.stopSequence, time]);
+    if (!u?.trip.tripId || !u.trip.routeId) continue;
+    if (u.trip.scheduleRelationship === CANCELED) {
+      if (delays) rows.push([u.trip.tripId, prefix + u.trip.routeId, "", []]);
+      continue;
     }
+    const calls: Prediction[] = [];
+    const late: Delay[] = [];
+    for (const s of u.stopTimeUpdate ?? []) {
+      if (s.scheduleRelationship === SKIPPED || s.scheduleRelationship === NO_DATA) continue;
+      const time = Number(s.arrival?.time ?? s.departure?.time ?? 0);
+      if (time && s.stopSequence != null) calls.push([s.stopSequence, time]);
+      const delay = delayOf(s.departure) ?? delayOf(s.arrival);
+      if (delay !== null) late.push([s.stopSequence ?? 0, s.stopId ? prefix + s.stopId : "", delay]);
+    }
+    if (!late.length && delayOf(u) !== null) late.push([0, "", delayOf(u)!]);
+    if (delays && !calls.length && late.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", [], late]);
     if (calls.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", calls]);
   }
-  return { t: Number(feed.header.timestamp), rows, ...(!rows.length && feed.entity.length && { unused: feed.entity.length }) };
+  return { t: Number(feed.header.timestamp), rows, ...(!rows.length && feed.entity.length && { unused: `${feed.entity.length}, such as ${JSON.stringify(feed.entity[0]).slice(0, 600)}` }) };
 }
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
@@ -269,7 +284,7 @@ export class Poller {
   private readVehicles = () => this.read("vehicles", this.vehicles, (b) => decodeVehicles(b, this.agency.onlyTrains ? this.agency.prefix : ""));
   private readTrips = (route: string) =>
     route.startsWith(this.agency.prefix)
-      ? this.read("subway", this.subway, (b) => decodeTrips(b, this.agency.prefix))
+      ? this.read("subway", this.subway, (b) => decodeTrips(b, this.agency.prefix, this.agency.delays))
       : this.read("trips", this.trips, (b) => decodeTrips(b, ""));
 
   /** Handles /vehicles, /subway, /alerts and /route/:id. Returns null for unknown paths. */

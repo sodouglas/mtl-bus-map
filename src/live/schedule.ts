@@ -1,5 +1,5 @@
 /** Which trips run right now according to the timetable, for trains with no live feed or a partial one. */
-import type { Prediction, RouteFile, Service, TripRow, VehicleRow } from "../../shared/liveTypes";
+import type { Delay, Pattern, Prediction, RouteFile, Service, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { buildLive, MAX_OFF_ROUTE, secondsOfDay, snap, type Fix, type Live } from "./motion";
 
 /** How far ahead to look, so a stop can list its next few departures. */
@@ -37,7 +37,15 @@ function extended(services: Service[]): Service[] {
   return services.map((s) => (s.to === last ? { ...s, to } : s));
 }
 
-export function scheduledLives(file: RouteFile, now: number): Live[] {
+/** Seconds late at each stop. A delay holds until the next stop that has its own, as GTFS says, and nothing leaves early. */
+function lateAt(pattern: Pattern, delays: Delay[]): number[] {
+  const told = pattern.seqs.map((seq, i) => delays.find((d) => (d[0] ? d[0] === seq : d[1] === pattern.stops[i]))?.[2]);
+  let late = told.find((d) => d !== undefined) ?? delays[0]?.[2] ?? 0;
+  return told.map((d) => Math.max(0, (late = d ?? late)));
+}
+
+/** `delays` are what the agency says about some of the trips. Those no longer count as only scheduled. */
+export function scheduledLives(file: RouteFile, now: number, delays?: Map<string, Delay[]>): Live[] {
   const out: Live[] = [];
   const services = extended(file.services ?? []);
   // Yesterday too: trips after midnight belong to the evening before.
@@ -47,10 +55,12 @@ export function scheduledLives(file: RouteFile, now: number): Live[] {
       if (service === undefined || !running[service]) continue;
       const offsets = file.profiles[profile];
       const begins = day.zero + start;
-      if (begins > now + AHEAD || begins + offsets[offsets.length - 1] < now - 30) continue;
-      const calls = file.patterns[p].seqs.map((seq, i): Prediction => [seq, begins + offsets[i]]);
+      const told = delays?.get(trip);
+      const late = told && lateAt(file.patterns[p], told);
+      const calls = file.patterns[p].seqs.map((seq, i): Prediction => [seq, begins + offsets[i] + (late?.[i] ?? 0)]);
+      if (calls[0][1] > now + AHEAD || calls[calls.length - 1][1] < now - 30) continue;
       const live = buildLive(file, trip, "", calls, null, now);
-      if (live) out.push({ ...live, late: 0, scheduled: true });
+      if (live) out.push(late ? live : { ...live, late: 0, scheduled: true });
     }
   }
   return out;
@@ -62,8 +72,9 @@ const SILENT = 600;
 /**
  * A train with GPS but no predictions. Where it is against its timetable says how late it runs, and
  * the rest of its stops move by as much. Trains don't leave a station early, so it is never ahead.
+ * The agency's own delays win, unless they have the train at its next stop before it got there.
  */
-export function fromGps(file: RouteFile, trip: string, vehicle: string, fix: Fix, now: number): Live | null {
+export function fromGps(file: RouteFile, trip: string, vehicle: string, fix: Fix, now: number, delays?: Delay[]): Live | null {
   const entry = file.trips[trip];
   if (!entry || fix.t < now - SILENT) return null;
   const { dist, seqs, shape } = file.patterns[entry[0]];
@@ -80,20 +91,26 @@ export function fromGps(file: RouteFile, trip: string, vehicle: string, fix: Fix
   const late = Math.max(0, fix.t - begins - due);
   // At its first station it is waiting to leave, so that stop is still ahead.
   const from = i <= 1 && at.d < dist[0] + 40 ? 0 : i;
-  return buildLive(file, trip, vehicle, seqs.slice(from).map((seq, k): Prediction => [seq, Math.round(begins + offsets[from + k] + late)]), { ...fix, seq: seqs[i] }, now);
+  const told = delays && lateAt(file.patterns[entry[0]], delays);
+  const trusted = told && begins + offsets[from] + told[from] >= fix.t ? told : null;
+  return buildLive(file, trip, vehicle, seqs.slice(from).map((seq, k): Prediction => [seq, Math.round(begins + offsets[from + k] + (trusted?.[from + k] ?? late))]), { ...fix, seq: seqs[i] }, now);
 }
 
 /** Every train on a line whose feed can be partial: predicted, then placed by its GPS, then by the timetable. */
 export function mixedLives(file: RouteFile, predicted: TripRow[], vehicles: VehicleRow[], now: number, asOf = now): Live[] {
   const fixes = new Map(vehicles.filter((r) => r[1] === file.id).map((r) => [r[2], { vehicle: r[0], lon: r[3], lat: r[4], t: r[6], seq: r[7] }]));
   const known = new Map<string, Live>();
-  for (const [trip, route, vehicle, calls] of predicted) {
+  const delays = new Map<string, Delay[]>();
+  const cancelled = new Set<string>();
+  for (const [trip, route, vehicle, calls, late] of predicted) {
+    if (late) delays.set(trip, late);
+    else if (!calls.length) cancelled.add(trip);
     const v = route === file.id ? buildLive(file, trip, vehicle, calls, fixes.get(trip) ?? null, asOf) : null;
     if (v) known.set(trip, v);
   }
   for (const [trip, { vehicle, ...fix }] of fixes) {
-    const v = known.has(trip) ? null : fromGps(file, trip, vehicle, fix, now);
+    const v = known.has(trip) ? null : fromGps(file, trip, vehicle, fix, now, delays.get(trip));
     if (v) known.set(trip, v);
   }
-  return [...known.values(), ...scheduledLives(file, now).filter((v) => !known.has(v.trip))];
+  return [...known.values(), ...scheduledLives(file, now, delays).filter((v) => !known.has(v.trip) && !cancelled.has(v.trip))];
 }
