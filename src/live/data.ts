@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, ShapePoint, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt, type Arrivals } from "./arrivals";
-import { agencyOf, feedOf, isLive, type AgencyId, type City } from "./cities";
+import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
 import { buildLive, type Live } from "./motion";
-import { scheduledLives } from "./schedule";
+import { mixedLives, scheduledLives } from "./schedule";
 import type { Place } from "./stations";
 
 /** The setting names TTC's path. The other agencies' sit beside it. */
@@ -146,8 +146,13 @@ export async function arrivals(city: City, place: Place, now: number): Promise<A
     place.routes.slice(0, 6).map(async (id): Promise<[string, Live[]]> => {
       const routeFile = await loadRoute(city, id);
       if (!isLive(city, id)) return [id, scheduledLives(routeFile, now)];
+      if (hasTimetable(city, id)) {
+        const rows = async <T,>(path: string) => fetch(`${API}${path}`).then(async (r) => (r.ok ? ((await r.json()) as Snapshot<T>).rows : []), (): T[] => []);
+        const [predicted, vehicles] = await Promise.all([rows<TripRow>(feedOf(city, id)), rows<VehicleRow>(`/${agencyOf(city, id).id}/vehicles`)]);
+        return [id, mixedLives(routeFile, predicted, vehicles, now)];
+      }
       const res = await fetch(`${API}${feedOf(city, id)}`);
-      if (!res.ok) return [id, isLive(city, id, [agencyOf(city, id).id]) ? [] : scheduledLives(routeFile, now)];
+      if (!res.ok) return [id, []];
       const trips = (await res.json()) as Snapshot<TripRow>;
       return [id, trips.rows.flatMap(([trip, route, vehicle, calls]) => (route === id ? (buildLive(routeFile, trip, vehicle, calls, null, trips.t) ?? []) : []))];
     }),
@@ -156,10 +161,10 @@ export async function arrivals(city: City, place: Place, now: number): Promise<A
 }
 
 /**
- * Every running trip on the given routes, positioned. `ids` and `down` are space-separated lists.
- * `now` only matters without a live feed, where it is read twice a minute.
+ * Every running trip on the given routes, positioned. `ids` is a space-separated list.
+ * `now` only matters where there is a timetable. It is read twice a minute.
  */
-export function useLives(city: City, ids: string, feeds: Feeds, down: string, now: number): { lives: Map<string, Live[]>; ready: boolean; heads: Map<string, (string | undefined)[]> } {
+export function useLives(city: City, ids: string, feeds: Feeds, now: number): { lives: Map<string, Live[]>; ready: boolean; heads: Map<string, (string | undefined)[]> } {
   const [files, setFiles] = useState<Record<string, RouteFile>>({});
   useEffect(() => {
     let live = true;
@@ -174,7 +179,7 @@ export function useLives(city: City, ids: string, feeds: Feeds, down: string, no
     };
   }, [city, ids]);
 
-  const tick = ids.split(" ").every((id) => !id || isLive(city, id, down.split(" ") as AgencyId[])) ? 0 : Math.floor(now / 30) * 30;
+  const tick = ids.split(" ").every((id) => !id || !hasTimetable(city, id)) ? 0 : Math.floor(now / 30) * 30;
   return useMemo(() => {
     const lives = new Map<string, Live[]>();
     const fixes = new Map(city.agencies.flatMap((a) => (feeds.data[`/${a.id}/vehicles`] as Snapshot<VehicleRow> | undefined)?.rows.map((r): [string, VehicleRow] => [r[2], r]) ?? []));
@@ -182,8 +187,10 @@ export function useLives(city: City, ids: string, feeds: Feeds, down: string, no
     // Where each direction goes, for when nothing is running that way.
     const heads = new Map(Object.entries(files).map(([id, f]) => [id, [0, 1].map((dir) => f.patterns.find((p) => p.dir === dir)?.head)]));
     for (const id of list) {
-      if (!isLive(city, id, down.split(" ") as AgencyId[])) {
-        if (files[id]) lives.set(id, scheduledLives(files[id], tick));
+      if (hasTimetable(city, id)) {
+        const predicted = isLive(city, id) ? (feeds.data[feedOf(city, id)] as Snapshot<TripRow> | undefined) : undefined;
+        const placed = feeds.data[`/${agencyOf(city, id).id}/vehicles`] as Snapshot<VehicleRow> | undefined;
+        if (files[id]) lives.set(id, isLive(city, id) ? mixedLives(files[id], predicted?.rows ?? [], placed?.rows ?? [], tick, predicted?.t) : scheduledLives(files[id], tick));
         continue;
       }
       const trips = feeds.data[feedOf(city, id)] as Snapshot<TripRow> | undefined;
@@ -199,5 +206,5 @@ export function useLives(city: City, ids: string, feeds: Feeds, down: string, no
       lives.set(id, out);
     }
     return { lives, ready: list.every((id) => lives.has(id)), heads };
-  }, [city, ids, files, feeds, down, tick]);
+  }, [city, ids, files, feeds, tick]);
 }

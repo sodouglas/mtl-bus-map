@@ -37,6 +37,9 @@ export function isLive(city: City, route: string, down: AgencyId[] = []): boolea
   return source === "live" || (source === "either" && !down.includes(id));
 }
 
+/** Whether the timetable fills in what the feed leaves out, or stands in for it. */
+export const hasTimetable = (city: City, route: string) => isTrain(city, route) && (!!city.planned?.includes(route) || agencyOf(city, route).source !== "live");
+
 /** The API path with a route's predictions. An agency's trains come together, its buses by route. */
 export const feedOf = (city: City, route: string) => `/${agencyOf(city, route).id}${isTrain(city, route) ? "/subway" : `/route/${route}`}`;
 

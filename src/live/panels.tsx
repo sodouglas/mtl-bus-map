@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt } from "./arrivals";
 import { ink } from "./badges";
-import { agencyOf, isLive, type AgencyId, type City } from "./cities";
+import { agencyOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
@@ -283,7 +283,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
   };
   const timed = hasSchedule(route);
   const agency = agencyOf(p.city, route.id).name;
-  const live = isLive(p.city, route.id, p.down);
+  const live = !hasTimetable(p.city, route.id);
   const closed = p.alerts.some((a) => a[0] === "closed" && a[2].includes(route.id));
   const running = p.lives.filter((v) => v.started);
   const waiting = p.lives.length - running.length;
@@ -343,7 +343,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
   const [message, setMessage] = useState<string | null>(null);
   const { place } = p;
   if (!place) return <p className="note">Loading stop…</p>;
-  const live = place.routes.some((id) => isLive(p.city, id, p.down));
+  const live = place.routes.some((id) => !hasTimetable(p.city, id));
 
   const sorted = arrivalsAt(place, p.lives, p.now).flatMap((g) => (p.routeById.has(g.route) ? [{ ...g, route: p.routeById.get(g.route)! }] : []));
   const walk = p.me && walkSeconds(metres(p.me.lon, p.me.lat, place.lon, place.lat));
@@ -426,7 +426,7 @@ export function TripPanel(p: Shared & {
       <>
         {back}
         <h1>This trip has ended</h1>
-        <p className="note">{isLive(p.city, route.id, p.down) ? "It has left the live feed." : "It has reached its last station."} Go back to pick the next one.</p>
+        <p className="note">{!hasTimetable(p.city, route.id) ? "It has left the live feed." : "It has reached its last station."} Go back to pick the next one.</p>
       </>
     );
   }
@@ -523,7 +523,7 @@ export function TripPanel(p: Shared & {
         <div><dt>Trip</dt><dd>{name(0)} to {name(last)}</dd></div>
         <div><dt>Progress</dt><dd>{d.done} of {d.total} stops</dd></div>
         <div><dt>{v.scheduled ? "Due at the end" : "Reaches the end"}</dt><dd>{d.about ? "about " : ""}{clock(d.ends)}</dd></div>
-        {v.gpsAt && hasSchedule(route) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
+        {v.gpsAt && (hasSchedule(route) || hasTimetable(p.city, route.id)) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
         {train && <div><dt>Length</dt><dd>{p.city.live && route.id === "S5" ? `2 trams, ${train.metres} m` : route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
         {!train && v.vehicle && <div><dt>Vehicle</dt><dd>{v.vehicle}</dd></div>}
         {p.row?.[8] !== undefined && FULL[p.row[8]] && <div><dt>On board</dt><dd>{FULL[p.row[8]]}</dd></div>}
@@ -533,7 +533,7 @@ export function TripPanel(p: Shared & {
 
       <p className="note">
         {v.scheduled
-          ? `This is where the timetable puts the train. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? `${agency}'s live data isn't available right now` : `${agency} doesn't publish real positions`}, so a delay won't show here.`
+          ? `This is where the timetable puts the train. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this train's position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
           : v.gpsAt
           ? "Movement since its last GPS report is estimated."
           : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`}
