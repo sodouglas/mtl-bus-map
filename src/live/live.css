@@ -211,6 +211,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .leave--missed { font-weight: var(--medium); }
 .now p { margin: 0; }
 .now-label, .now-from { color: var(--dim); font-size: 12px; }
+.now-label { display: flex; justify-content: space-between; gap: 12px; }
+.now-live { color: var(--ontime); font-weight: var(--medium); }
+.now-live i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: currentColor; }
 .now-stop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 15px; }
 .now-stop b { font-weight: var(--medium); }
 .now-stop span { white-space: nowrap; font-weight: var(--medium); font-variant-numeric: tabular-nums; }

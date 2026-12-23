@@ -1,5 +1,6 @@
 import { useEffect, useState, type Ref } from "react";
 import type { City } from "./cities";
+import { STALE_AFTER } from "./motion";
 import type { Locate } from "./panels";
 
 const clock = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
@@ -15,7 +16,7 @@ export function Status({ city, source, now, asOf, failing }: { city: City; sourc
   if (!asOf) return <span className="status status--old"><i aria-hidden />{failing ? <>Can't reach the {city.agency}<span>. Retrying</span></> : "Connecting"}</span>;
   const age = Math.max(0, Math.round(now - asOf));
   const ago = age < 90 ? `${age} s` : `${Math.floor(age / 60)} min`;
-  return failing || age > 120
+  return failing || age > STALE_AFTER
     ? <span className="status status--old"><i aria-hidden />Interrupted<span>, last update {ago} ago</span></span>
     : source === "mixed" ? <span className="status"><i aria-hidden />Buses live, {ago} ago<span>, metro scheduled</span></span>
     : <span className="status"><i aria-hidden />Live, <span>updated </span>{ago} ago</span>;
