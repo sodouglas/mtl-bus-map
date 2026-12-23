@@ -7,10 +7,10 @@ import type { Arrivals } from "./arrivals";
 import { hull, shadowOf, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
-import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
+import { along, between, distanceAt, MAX_OFF_ROUTE, metres, snap, timeAt, towards, type Bound, type Gap, type Live, type Status, statusOf } from "./motion";
 import { NEAR, isLocal, nearness } from "./nearness";
-import { asSigned, cornerKey, cornerOf, headed, lettered, repeats, type Place } from "./stations";
-import { trainOf, type City } from "./cities";
+import { asSigned, cornerKey, cornerOf, headed, lettered, repeats, withoutWay, type Place } from "./stations";
+import { isNight, trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
 import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
@@ -49,6 +49,8 @@ interface Mover {
   to: [number, number];
   t0: number;
   bearing: number;
+  /** Its bearing is only a guess from how it moved, because the agency sends none. */
+  guessed?: boolean;
 }
 
 interface Seen {
@@ -142,7 +144,7 @@ export class Scene {
   /** Looks up the paths that a route's running trips take. */
   paths: (route: string, trips: string[]) => Promise<ShapePoint[][]> = () => Promise.resolve([]);
   /** Looks up what a route's trips have on their signs. */
-  heads: (route: string) => Promise<(trip: string) => string | undefined> = () => Promise.resolve(() => undefined);
+  heads: (route: string) => Promise<(trip: string) => Bound | undefined> = () => Promise.resolve(() => undefined);
   /** Finds the panels lying over the map, so what matters is framed in the part left clear. */
   covers: () => { panel: DOMRect; bar: DOMRect; top: DOMRect } | null = () => null;
 
@@ -156,7 +158,7 @@ export class Scene {
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
   /** What each trip's sign says, by route. Null while it loads. */
-  private readonly known = new Map<string, ((trip: string) => string | undefined) | null>();
+  private readonly known = new Map<string, ((trip: string) => Bound | undefined) | null>();
   private trains: { route: string; live: Live; color: string }[] = [];
   /** The one kind of vehicle to show while no route is open, or null for all. */
   private only: Mode | null = null;
@@ -409,7 +411,7 @@ export class Scene {
     this.whenReady(() =>
       this.source("network").setData(
         // Night routes duplicate day ones, so the city view leaves them out.
-        lines(sorted.filter((r) => !/^3\d\d$/.test(r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? r.color : MODE_COLOR[r.mode], mode: r.mode, route: r.id })))),
+        lines(sorted.filter((r) => !isNight(this.city, r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? r.color : MODE_COLOR[r.mode], mode: r.mode, route: r.id })))),
       ),
     );
   }
@@ -434,7 +436,7 @@ export class Scene {
   /** Route numbers in reading order: streetcars, then buses. Night routes only where nothing else stops. */
   private numbers(ids: string[], most = Infinity): string {
     const all = ids.flatMap((id) => this.routes.get(id) ?? []).sort((a, b) => Number(b.mode === "streetcar") - Number(a.mode === "streetcar") || a.short.localeCompare(b.short, "en", { numeric: true }));
-    const day = all.filter((r) => !/^3\d\d$/.test(r.short));
+    const day = all.filter((r) => !isNight(this.city, r.short));
     const shown = (day.length ? day : all).map((r) => r.short);
     return shown.slice(0, most).join(" · ") + (shown.length > most ? ` +${shown.length - most}` : "");
   }
@@ -485,7 +487,7 @@ export class Scene {
       const at = old ? this.moverAt(old, now) : ([lon, lat] as [number, number]);
       const jumped = metres(at[0], at[1], lon, lat) > 1200;
       const same = old && old.to[0] === lon && old.to[1] === lat;
-      next.set(id, same ? { ...old, route, trip } : { route, trip, mode, color: MODE_COLOR[mode], from: jumped ? [lon, lat] : at, to: [lon, lat], t0: now, bearing });
+      next.set(id, same ? { ...old, route, trip } : { route, trip, mode, color: MODE_COLOR[mode], from: jumped ? [lon, lat] : at, to: [lon, lat], t0: now, ...(bearing >= 0 ? { bearing } : { bearing: old && !jumped && metres(...old.to, lon, lat) > 20 ? towards(...old.to, lon, lat) : (old?.bearing ?? 0), guessed: true }) });
     }
     this.movers = next;
   }
@@ -855,8 +857,17 @@ export class Scene {
     }
   }
 
-  /** Positions come without the branch or direction, so those wait for the route's schedule, read once one of its vehicles is on screen. */
-  private headOf(route: string, trip: string, at: { lon: number; lat: number }): string | undefined {
+  /** Without a bearing from the agency, a vehicle faces the way its route goes where it is, once that route's schedule is read. */
+  private face(m: Mover): void {
+    const bound = m.guessed && this.map.getZoom() > 13 ? this.boundOf(m.route, m.trip, { lon: m.to[0], lat: m.to[1] }) : undefined;
+    if (!bound) return;
+    const at = snap(bound.shape, ...m.to);
+    if (at.off < MAX_OFF_ROUTE) m.bearing = along(bound.shape, at.d).bearing;
+    m.guessed = false;
+  }
+
+  /** Positions come without the branch, the direction or, in Vancouver, which way the vehicle faces, so those wait for the route's schedule, read once one of its vehicles is on screen. */
+  private boundOf(route: string, trip: string, at: { lon: number; lat: number }): Bound | undefined {
     const known = this.known.get(route);
     if (known !== undefined) return known?.(trip);
     const { x, y } = this.map.project([at.lon, at.lat]);
@@ -882,7 +893,7 @@ export class Scene {
     const round = mode === "subway";
     if (this.catches && !round && !this.focus && lift === 1 && !this.catches.has(trip)) return null;
     const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
-    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.headOf(route, trip, at)), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
+    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.boundOf(route, trip, at)?.head), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
     // The one pointed at goes over the rest.
     (lift > 1 ? out.raised : out.bullets).push(bullet);
     return { height, size };
@@ -912,6 +923,7 @@ export class Scene {
       for (const m of this.movers.values()) {
         const grown = this.presence(m.mode, m.route);
         if (!grown) continue;
+        this.face(m);
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
         const stands = this.stands(m.route, m.trip);
@@ -1057,7 +1069,7 @@ export class Scene {
     const { next, left } = between(v, d);
     const stop = v.pattern.stops[next];
     const time = timeAt(v, stop, now);
-    const place = this.places.get(stop)?.name ?? "";
+    const place = withoutWay(this.places.get(stop)?.name ?? "");
     const eta = time === null || time - now < 45 ? null : `${Math.max(1, Math.floor((time - now) / 60))} min`;
     const text = [`to ${headed(v)}`, [left < 40 ? `At ${place}` : `Next ${place}`, left >= 40 && formatDistance(left), left >= 40 && eta, v.scheduled && "scheduled"].filter(Boolean).join(" · ")];
     const el = marker.getElement();
@@ -1083,7 +1095,7 @@ export class Scene {
     else {
       const el = this.hover.getElement();
       const r = this.routes.get(hit.route);
-      el.replaceChildren(...(r ? [this.badge(r, lettered(this.city, r, this.headOf(hit.route, hit.trip, hit))), ` ${r.name}`] : [hit.route]));
+      el.replaceChildren(...(r ? [this.badge(r, lettered(this.city, r, this.boundOf(hit.route, hit.trip, hit)?.head)), ` ${r.name}`] : [hit.route]));
       delete el.dataset.text;
     }
     this.hover.setLngLat([hit.lon, hit.lat]).addTo(this.map);

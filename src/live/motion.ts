@@ -1,5 +1,6 @@
 /** Where a vehicle is, how late it runs, and how far apart vehicles are. No DOM, no map. */
 import type { Pattern, Prediction, RouteFile, ShapePoint } from "../../shared/liveTypes";
+import { zoned } from "./zone";
 
 const R = 111320;
 
@@ -15,6 +16,17 @@ export interface Place {
   bearing: number;
 }
 
+/** Where a trip goes: what its sign says, and its path. */
+export interface Bound {
+  head: string;
+  shape: ShapePoint[];
+}
+
+/** Degrees clockwise from north, from one spot to another. */
+export function towards(aLon: number, aLat: number, bLon: number, bLat: number): number {
+  return ((Math.atan2((bLon - aLon) * Math.cos((aLat * Math.PI) / 180), bLat - aLat) * 180) / Math.PI + 360) % 360;
+}
+
 /** Point at `d` metres along a shape. */
 export function along(shape: ShapePoint[], d: number): Place {
   let lo = 0;
@@ -27,11 +39,10 @@ export function along(shape: ShapePoint[], d: number): Place {
   const a = shape[lo];
   const b = shape[hi];
   const t = b[2] > a[2] ? Math.max(0, Math.min(1, (d - a[2]) / (b[2] - a[2]))) : 0;
-  const kx = Math.cos((a[1] * Math.PI) / 180);
   return {
     lon: a[0] + (b[0] - a[0]) * t,
     lat: a[1] + (b[1] - a[1]) * t,
-    bearing: ((Math.atan2((b[0] - a[0]) * kx, b[1] - a[1]) * 180) / Math.PI + 360) % 360,
+    bearing: towards(a[0], a[1], b[0], b[1]),
   };
 }
 
@@ -113,13 +124,13 @@ export function distanceAt(knots: Knots, now: number): number {
   return knots[knots.length - 1][1];
 }
 
-/** Seconds after local midnight in Toronto and Montreal. */
+/** Seconds after local midnight in the open city. */
 export function secondsOfDay(unix: number): number {
   const p = clock.formatToParts(unix * 1000);
   const n = (type: string) => Number(p.find((x) => x.type === type)!.value);
   return n("hour") * 3600 + n("minute") * 60 + n("second");
 }
-const clock = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const clock = zoned("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 
 /** Seconds late (negative = early). Handles trips that run past midnight. */
 export function lateness(predicted: number, scheduled: number): number {

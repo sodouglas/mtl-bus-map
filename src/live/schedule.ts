@@ -1,12 +1,13 @@
 /** Which trips run right now according to the timetable, for trains with no live feed or a partial one. */
 import type { Delay, Pattern, Prediction, RouteFile, Service, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { buildLive, MAX_OFF_ROUTE, secondsOfDay, snap, type Fix, type Live } from "./motion";
+import { zoned } from "./zone";
 
 /** How far ahead to look, so a stop can list its next few departures. */
 const AHEAD = 45 * 60;
 
 const DAY = 86400;
-const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit" });
+const localDate = zoned("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
 
 /** The local calendar day as "20261225", its weekday (Monday = 0), and where its timetable starts. */
 export function serviceDay(unix: number): { date: string; weekday: number; zero: number } {

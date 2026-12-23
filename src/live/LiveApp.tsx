@@ -15,15 +15,23 @@ import { PHONE, swipeable } from "./swipe";
 import { useLooks, type Looks } from "./theme";
 import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
+import { setZone } from "./zone";
 
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_LIVES: Live[] = [];
 const NO_ALERTS: AlertRow[] = [];
 
+/** The city in the link, with every clock set to its time. */
+function openCity(): City {
+  const city = parseCity(location.hash);
+  setZone(city.zone);
+  return city;
+}
+
 export function LiveApp() {
-  const [city, setCity] = useState(() => parseCity(location.hash));
+  const [city, setCity] = useState(openCity);
   useEffect(() => {
-    const read = () => setCity(parseCity(location.hash));
+    const read = () => setCity(openCity());
     addEventListener("hashchange", read);
     return () => removeEventListener("hashchange", read);
   }, []);
@@ -73,7 +81,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
   const paths = [...new Set([...nearby.flatMap((a) => a.feeds.map((f) => `/${a.id}${f}`)), ...shownIds.filter((id) => isLive(city, id)).map((id) => feedOf(city, id))])].join(" ");
   const feeds = useFeeds(paths);
   // An agency that can't be reached, and whose last answer is too old to show.
-  const down = [...feeds.missing, ...feeds.failing.filter((id) => !(now - Math.max(feeds.data[`/${id}/subway`]?.t ?? 0, feeds.data[`/${id}/vehicles`]?.t ?? 0) < 300))];
+  const down = [...feeds.missing, ...feeds.failing.filter((id) => !(now - Math.max(feeds.data[`/${id}/subway`]?.t ?? 0, feeds.data[`/${id}/vehicles`]?.t ?? 0) < (city.agencies.find((a) => a.id === id)?.slowest ?? 300)))];
   const { lives: running, ready: found, heads } = useLives(city, ids, feeds, now);
   const ready = found && routes.length > 0;
   const alerts = useMemo(() => {
@@ -324,7 +332,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
         )}
         </div>
       </main>
-      <Dock ref={dock} agency={owner.name} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
+      <Dock ref={dock} agency={owner.name} slowest={owner.slowest} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
       {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} note="Map data © OpenStreetMap contributors" />}
     </div>
   );

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import { Poller, REM, TTC, exo, respond, stm, type Agency } from "./poller.ts";
+import { Poller, REM, TTC, exo, respond, stm, translink, type Agency, type Budget } from "./poller.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -215,4 +215,37 @@ test("exo's delays and cancellations are kept, and an unreadable feed says what 
   assert.deepEqual((await read(exo("k"), sent)).rows, [["a", "X1", "", [], [[0, "XMTL2C", 120], [0, "XMTL1C", 0]]], ["b", "X1", "", []]]);
   assert.deepEqual((await read(TTC, sent)).rows, []);
   assert.match((await read(exo("k"), sent.slice(2))).unused, /^1, such as .*"MTL2C"/);
+});
+
+test("TransLink never gets more than its daily limit, even across restarts, and never goes quiet", async () => {
+  const clock = { now: 1_000_000 };
+  let kept: Budget | undefined;
+  const asked: number[] = [];
+  const get = (async (url: string) => {
+    asked.push(clock.now);
+    return new Response(url.includes("alerts") ? new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({ header: { gtfsRealtimeVersion: "2.0", timestamp: 1 } })).finish()) : feed(clock.now - 5));
+  }) as unknown as typeof fetch;
+  const start = () => new Poller(translink("k"), get, () => clock.now, { load: async () => kept, save: (b) => void (kept = { ...b }) });
+  let poller = start();
+  for (let s = 0; s < 2 * 86400; s += 20) {
+    clock.now += 20;
+    if (s % 7200 === 0) poller = start();
+    await Promise.all(["/vehicles", "/route/99", "/alerts"].map((p) => respond(poller, p)));
+  }
+  await new Promise((r) => setImmediate(r));
+  const most = Math.max(...asked.map((from, i) => asked.findIndex((t, j) => j > i && t >= from + 86400) - i));
+  assert.ok(most <= 1000 && most > 700, String(most));
+  const gaps = asked.slice(1).map((t, i) => t - asked[i]);
+  assert.ok(Math.max(...gaps) < 360, String(Math.max(...gaps)));
+});
+
+test("TransLink's buses without a bearing or GPS, and its alerts", async () => {
+  const send = (entity: object[]) => () => new Response(new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({ header: { gtfsRealtimeVersion: "2.0", timestamp: 1_000_000 }, entity })).finish()));
+  const read = async (entity: object[], path: string) => JSON.parse((await respond(setup(send(entity), translink("k")).poller, path)).body).rows;
+  const bus = (id: string, latitude: number, longitude: number) => ({ id, vehicle: { trip: { tripId: id, routeId: "6627" }, vehicle: { id }, position: { latitude, longitude } } });
+  assert.deepEqual((await read([bus("1", 49.25, -123.1), bus("2", 0, 0)], "/vehicles")).map((r: unknown[]) => [r[0], r[5]]), [["1", -1]]);
+  const alert = (id: string, informedEntity: object[]) => ({ id, alert: { effect: 1, informedEntity, headerText: { translation: [{ text: id, language: "en" }] } } });
+  const rows = await read([alert("line", [{ routeId: "30053" }]), alert("stop", [{ routeId: "30053", stopId: "8039" }]), alert("bus", [{ routeId: "6627" }])], "/alerts");
+  // A closed stop must not take every train of its line off the map.
+  assert.deepEqual(rows.map((r: unknown[]) => r.slice(0, 3)), [["closed", "line", ["S30053"]], ["change", "stop", ["S30053"]], ["closed", "bus", ["6627"]]]);
 });

@@ -23,6 +23,8 @@ export interface Agency {
   /** It says how late a train is, not when it arrives, so its cancellations matter too: the timetable fills in the rest. */
   delays?: boolean;
   alerts: (bytes: Uint8Array, now: number) => Snapshot<AlertRow>;
+  /** Most requests to make in any 24 hours, over all its feeds. */
+  daily?: number;
   /** Set when it needs a key that this server doesn't have. */
   missingKey?: boolean;
 }
@@ -85,12 +87,85 @@ export const exo = (key: string | undefined): Agency => {
   };
 };
 
+/** TransLink's rapid transit, West Coast Express and SeaBus. Its other ids are bus routes. */
+const TRANSLINK_LINES = ["30053", "30052", "13686", "6770", "6771"];
+
+/** Buses only: the public feeds have nothing on SkyTrain, the West Coast Express or SeaBus, except in the alerts. */
+export const translink = (key: string | undefined): Agency => {
+  const url = (feed: string) => `https://gtfsapi.translink.ca/v3/${feed}?apikey=${encodeURIComponent(key?.trim() ?? "")}`;
+  const line = (id: string) => (TRANSLINK_LINES.includes(id) ? `S${id}` : id);
+  return {
+    name: "TransLink",
+    feeds: {
+      vehicles: { url: url("gtfsposition"), every: 30 },
+      trips: { url: url("gtfsrealtime"), every: 60 },
+      alerts: { url: url("gtfsalerts"), every: 600 },
+    },
+    prefix: "S",
+    daily: 1000,
+    alerts: (bytes, now) => ({ ...decodeAlerts(bytes, line, (id) => id, true), t: now }),
+    missingKey: !key?.trim(),
+  };
+};
+
+/** What is left of a daily allowance. */
+export interface Budget {
+  left: number;
+  /** When it was counted, in unix seconds. */
+  at: number;
+}
+
+/** Remembers a budget while the server sleeps. Forgetting it would allow a second day's worth. */
+export interface Ledger {
+  load(): Promise<Budget | undefined>;
+  save(budget: Budget): void;
+}
+
+/**
+ * Keeps to a daily allowance whenever the agency's day starts: 40% can be spent at once and the
+ * rest comes back evenly over 24 hours, so no 24 hours can hold more than the allowance.
+ */
+class Allowance {
+  private readonly most: number;
+  private readonly perSecond: number;
+  private budget: Budget | null = null;
+  private readonly ledger: Ledger | undefined;
+
+  constructor(daily: number, ledger?: Ledger) {
+    this.most = daily * 0.4;
+    this.perSecond = (daily * 0.6) / 86400;
+    this.ledger = ledger;
+  }
+
+  private async left(now: number): Promise<number> {
+    this.budget ??= (await this.ledger?.load()) ?? { left: this.most, at: now };
+    const { left, at } = this.budget;
+    this.budget = { left: Math.min(this.most, left + Math.max(0, now - at) * this.perSecond), at: now };
+    return this.budget.left;
+  }
+
+  /** Counts one request, or says that there is none to spend. */
+  async spend(now: number): Promise<boolean> {
+    if ((await this.left(now)) < 1) return false;
+    this.budget!.left--;
+    this.ledger?.save(this.budget!);
+    return true;
+  }
+
+  /** How many times longer to wait between requests. Grows once half is gone, so it slows down instead of running out. */
+  async stretch(now: number): Promise<number> {
+    return Math.max(1, this.most / 2 / Math.max(1, await this.left(now)));
+  }
+}
+
 const MIN_SPACING = 20;
 const MAX_BACKOFF = 600;
 /** First retry after an empty feed. Doubles each time, up to the usual interval. */
 const EMPTY_RETRY = 5;
 /** Past this age, showing nothing is more honest than showing old positions. */
 const MAX_AGE = 300;
+/** An agency with a daily allowance is asked less often on a busy day, so its data gets older. The page says how old. */
+const MAX_AGE_RATIONED = 600;
 
 interface FeedState<T> {
   data: Snapshot<T> | null;
@@ -110,10 +185,12 @@ function decodeVehicles(bytes: Uint8Array, prefix: string): Snapshot<VehicleRow>
   for (const { vehicle: v } of feed.entity) {
     // Vehicles without a trip are deadheading or parked: not something to wait for.
     if (!v?.position || !v.trip?.tripId || !v.trip.routeId) continue;
+    // TransLink sends 0, 0 for a bus that has lost its GPS.
+    if (!v.position.latitude && !v.position.longitude) continue;
     const row: VehicleRow = [
       v.vehicle?.id ?? "", prefix + v.trip.routeId, v.trip.tripId,
       +v.position.longitude.toFixed(6), +v.position.latitude.toFixed(6),
-      v.position.bearing ?? 0, Number(v.timestamp ?? feed.header.timestamp), v.currentStopSequence ?? 0,
+      Object.hasOwn(v.position, "bearing") ? (v.position.bearing as number) : -1, Number(v.timestamp ?? feed.header.timestamp), v.currentStopSequence ?? 0,
     ];
     // Decoded messages answer 0 ("empty") for a field that was never sent.
     if (Object.hasOwn(v, "occupancyStatus")) row.push(v.occupancyStatus as number);
@@ -154,12 +231,16 @@ function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapsho
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
 const ALERT_KIND: Record<number, AlertRow[0]> = { 1: "closed", 4: "detour", 2: "change", 3: "change", 5: "change", 6: "change", 7: "change", 9: "change", 11: "access" };
-/** `line` and `stop` turn the feed's ids into ours. */
-function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string): Snapshot<AlertRow> {
+/**
+ * `line` and `stop` turn the feed's ids into ours. With `whole`, only an alert that names no stop closes a line,
+ * since a closed line's trains are taken off the map.
+ */
+function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string, whole = false): Snapshot<AlertRow> {
   const feed = FeedMessage.decode(bytes);
   const rows: AlertRow[] = [];
   for (const { alert: a } of feed.entity) {
-    const kind = ALERT_KIND[a?.effect ?? 0];
+    const effect = ALERT_KIND[a?.effect ?? 0];
+    const kind = whole && effect === "closed" && a?.informedEntity?.some((e) => e.stopId) ? "change" : effect;
     const texts = a?.headerText?.translation ?? [];
     const text = (texts.find((t) => t.language?.startsWith("en")) ?? texts[0])?.text.replace(/^[\s–-]+/, "").trim();
     if (!a || !kind || !text) continue;
@@ -224,9 +305,13 @@ export class Poller {
   private readonly now: () => number;
 
   private readonly agency: Agency;
+  private readonly allowance: Allowance | null;
+  private readonly maxAge: number;
 
-  constructor(agency: Agency, get: typeof fetch = (...a) => fetch(...a), now: () => number = () => Date.now() / 1000) {
+  constructor(agency: Agency, get: typeof fetch = (...a) => fetch(...a), now: () => number = () => Date.now() / 1000, ledger?: Ledger) {
     this.agency = agency;
+    this.allowance = agency.daily ? new Allowance(agency.daily, ledger) : null;
+    this.maxAge = agency.daily ? MAX_AGE_RATIONED : MAX_AGE;
     this.get = get;
     this.now = now;
   }
@@ -241,14 +326,21 @@ export class Poller {
     }
     // First visitor waits for data; later ones get what we have while it refreshes.
     if (state.pending && (!state.data || this.now() - state.data.t > 2 * (feeds[name]?.every ?? 0))) await state.pending;
-    if (!state.data || this.now() - state.data.t > MAX_AGE) throw new Error(`${agency} ${name} feed unavailable: ${state.why || "out of date"}`);
+    if (!state.data || this.now() - state.data.t > Math.max(this.maxAge, 2 * (feeds[name]?.every ?? 0))) throw new Error(`${agency} ${name} feed unavailable: ${state.why || "out of date"}`);
     return state.data;
   }
 
   private async refresh<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array, now: number) => Snapshot<T>): Promise<void> {
     const feed = this.agency.feeds[name];
     if (!feed) return;
-    const { url, every } = feed;
+    const { url } = feed;
+    if (this.allowance && !(await this.allowance.spend(this.now()))) {
+      state.why = "daily limit reached";
+      state.nextAt = this.now() + 60;
+      return;
+    }
+    // Alerts are few enough to keep their pace.
+    const every = feed.every * (name === "alerts" ? 1 : ((await this.allowance?.stretch(this.now())) ?? 1));
     this.calls++;
     let stage = "no reply";
     try {
@@ -265,8 +357,8 @@ export class Poller {
       if (!fresh.rows.length) {
         // Agencies now and then send a valid feed with nothing in it. Believe that only
         // once the last good data is about to be too old to show, as when service has ended.
-        if (!state.data?.rows.length || this.now() - state.data.t > MAX_AGE - 2 * every) state.data = fresh;
-        state.nextAt = this.now() + Math.min(every, EMPTY_RETRY * 2 ** state.empties++);
+        if (!state.data?.rows.length || this.now() - state.data.t > this.maxAge - 2 * feed.every) state.data = fresh;
+        state.nextAt = this.now() + (this.allowance ? every : Math.min(every, EMPTY_RETRY * 2 ** state.empties++));
         return;
       }
       state.empties = 0;
@@ -311,12 +403,14 @@ export const AGENCIES = {
   stm: (keys: Keys) => stm(keys.STM_API_KEY),
   rem: () => REM,
   exo: (keys: Keys) => exo(keys.EXO_API_KEY),
+  translink: (keys: Keys) => translink(keys.TRANSLINK_API_KEY),
 };
 
 /** Secrets on the Worker, or environment variables in dev. Without one, that agency has no live data. */
 export interface Keys {
   STM_API_KEY?: string;
   EXO_API_KEY?: string;
+  TRANSLINK_API_KEY?: string;
 }
 
 /** Turns a request path into a JSON response; used by the Worker and the dev server. */

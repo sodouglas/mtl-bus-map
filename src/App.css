@@ -12,7 +12,7 @@
 
 /* Phones scroll the whole panel. Here the two lists scroll by themselves, so the search and tabs stay in view. */
 @media (min-width: 768px) {
-  .credits { max-width: calc(100% - 344px); }
+  .credits { max-width: calc(100% - 376px); }
   .routes .panel, .routes .page { display: flex; flex-direction: column; min-height: 0; }
   .routes .panel { overflow: hidden; }
   .chosen, .all { display: flex; flex-direction: column; min-height: 0; }

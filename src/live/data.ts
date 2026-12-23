@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, ShapePoint, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt, type Arrivals } from "./arrivals";
-import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
-import { buildLive, type Live } from "./motion";
+import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type City } from "./cities";
+import { buildLive, type Bound, type Live } from "./motion";
 import { mixedLives, scheduledLives } from "./schedule";
 import type { Place } from "./stations";
 
@@ -34,7 +34,7 @@ const fromEach = <T,>(city: City, name: string, none: T): Promise<T[]> =>
 
 export const loadNetwork = async (city: City): Promise<NetworkFile> => {
   const networks = await fromEach<NetworkFile>(city, "network.json", { generated: "", routes: [] });
-  return { ...networks[0], routes: networks.flatMap((n) => n.routes).map((r) => ({ ...r, color: city.signs?.[r.color.toLowerCase()] ?? r.color, night: !!city.signs && /^3\d\d$/.test(r.short) })) };
+  return { ...networks[0], routes: networks.flatMap((n) => n.routes).map((r) => ({ ...r, color: city.signs?.[r.color.toLowerCase()] ?? r.color, night: !!city.nightSigns && isNight(city, r.short) })) };
 };
 export const loadStops = async (city: City) => (await fromEach<StopRow[]>(city, "stops.json", [])).flat();
 const loadRoute = (city: City, id: string) => file<RouteFile>(`${agencyOf(city, id).id}/routes/${id}.json`);
@@ -140,10 +140,13 @@ export async function tripPaths(city: City, route: string, running: string[]): P
   return [...new Set(running.flatMap((trip) => patterns[trips[trip]?.[0]]?.shape ?? []))].map((shape) => shapes[shape]);
 }
 
-/** Looks up what a trip on this route has on its sign, for vehicles whose route isn't open. */
-export async function tripHeads(city: City, route: string): Promise<(trip: string) => string | undefined> {
-  const { trips, patterns } = await loadRoute(city, route);
-  return (trip) => patterns[trips[trip]?.[0]]?.head;
+/** Looks up where a trip on this route is bound, for vehicles whose route isn't open. */
+export async function tripHeads(city: City, route: string): Promise<(trip: string) => Bound | undefined> {
+  const { trips, patterns, shapes } = await loadRoute(city, route);
+  return (trip) => {
+    const p = patterns[trips[trip]?.[0]];
+    return p && { head: p.head, shape: shapes[p.shape] };
+  };
 }
 
 /** One reading of what is coming to a stop, for its label on the map. Busy terminals only get their first few routes. */

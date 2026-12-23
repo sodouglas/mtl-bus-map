@@ -7,8 +7,8 @@ const EVERY = 10 * 60_000;
 const RETRY = 2 * 60_000;
 /** An observation older than this may no longer be true, so only the time of day shows. */
 const STALE = 3 * 3_600_000;
-/** Its pages for the two cities. Their readings come from Pearson and Trudeau airports. */
-const PAGE: Record<City["id"], string> = { toronto: "on-143", montreal: "qc-147" };
+/** Its pages for each city. Their readings come from its main airport. */
+const PAGE: Record<City["id"], string> = { toronto: "on-143", montreal: "qc-147", vancouver: "bc-74" };
 
 interface Reading {
   city: City["id"];

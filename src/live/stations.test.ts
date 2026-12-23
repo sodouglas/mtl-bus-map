@@ -85,8 +85,14 @@ test("the REM's branches are listed as line A, once", () => {
   assert.deepEqual(asSigned([route("RS1", "A4"), route("RS2", "A1"), route("S1", "1")]).map((r) => r.short), ["A", "1"]);
 });
 
+test("a Vancouver bus bay belongs to its station, even under a shorter name", () => {
+  const { list } = toPlaces([["S1", "Lougheed Town Centre", -122.897, 49.2485, ["S30053"]], ["9", "Lougheed Station @ Bay 4", -122.8972, 49.249, ["6627"]]], (id) => id.startsWith("S"));
+  assert.deepEqual([list[1].part?.name, list[1].short], ["Lougheed Town Centre", "Bay 4"]);
+});
+
 test("both streets' stops at a corner share one name", () => {
   const stops = ["Dundas St West at Spadina Ave", "Spadina Ave at Dundas St West South Side"].map((name) => ({ name }));
   assert.equal(cornerKey(stops[0]), cornerKey(stops[1]));
   assert.equal(cornerOf(stops[1]), "Spadina Ave at Dundas St West");
+  assert.equal(cornerKey({ name: "Southbound Howe St @ Davie St" }), cornerKey({ name: "Westbound Davie St @ Howe St" }));
 });
