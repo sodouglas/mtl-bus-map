@@ -174,6 +174,11 @@ export function hasFreshGps(v: Pick<Live, "gpsAt">, now: number): boolean {
   return v.gpsAt !== null && now - v.gpsAt <= STALE_AFTER;
 }
 
+/** Where a vehicle's position comes from: recent GPS, live arrival times (or GPS that has gone old), or only the timetable. */
+export type Basis = "live" | "predicted" | "scheduled";
+
+export const basisOf = (v: Pick<Live, "gpsAt" | "scheduled">, now: number): Basis => (v.scheduled ? "scheduled" : hasFreshGps(v, now) ? "live" : "predicted");
+
 const FINISHED_AFTER = 120;
 
 export function buildLive(file: RouteFile, trip: string, vehicle: string, calls: Prediction[], fix: Fix | null, now: number): Live | null {

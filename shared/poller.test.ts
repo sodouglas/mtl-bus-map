@@ -250,6 +250,10 @@ test("TransLink's buses without a bearing or GPS, and its alerts", async () => {
   const rows = await read([alert("line", [{ routeId: "30053" }]), alert("stop", [{ routeId: "30053", stopId: "8039" }]), alert("bus", [{ routeId: "6627" }])], "/alerts");
   // A closed stop must not take every train of its line off the map.
   assert.deepEqual(rows.map((r: unknown[]) => r.slice(0, 3)), [["closed", "line", ["S30053"]], ["change", "stop", ["S30053"]], ["closed", "bus", ["6627"]]]);
+  // One cancelled trip isn't a closed line, and what is over isn't news.
+  const cancelled = "701 Coquitlam Central Station trip leaving Haney Place @ Bay 2 at 1:35 pm is cancelled today due to operational issue.";
+  const said = await read([cancelled, "REINSTATED:  316 Scottsdale trip leaving Surrey Central Station @ Bay 7 at 2:44 pm is no longer cancelled today.", "UPDATE: 2:35 PM 50 Waterfront Station detour has cleared. Service is returning to regular route."].map((t) => alert(t, [{ routeId: "6749" }])), "/alerts");
+  assert.deepEqual(said.map((r: unknown[]) => r.slice(0, 2)), [["change", cancelled]]);
 });
 
 test("STM's elevators come from its public page, without the key, and in its own words when one is out", async () => {

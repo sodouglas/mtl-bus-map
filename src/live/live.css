@@ -280,8 +280,15 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .now p { margin: 0; }
 .now-label, .now-from { color: var(--dim); font-size: 12px; }
 .now-label { display: flex; justify-content: space-between; gap: 12px; }
-.now-live { color: var(--ontime); font-weight: var(--medium); }
-.now-live i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: currentColor; }
+/* Where the position comes from: a full dot for GPS, half for predictions, a ring for the timetable. */
+.basis { position: relative; font-weight: var(--medium); }
+.basis::after { content: ""; position: absolute; inset: -12px; }
+.basis:hover { color: var(--ink); }
+.basis i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; box-shadow: 0 0 0 1.5px currentColor inset; }
+.basis--live, .basis--live:hover { color: var(--ontime); }
+.basis--live i { width: 6px; height: 6px; vertical-align: 1px; background: currentColor; }
+.basis--predicted i { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.now .now-why { margin-top: 8px; color: var(--dim); font-size: 13px; }
 .now-stop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 15px; }
 .now-stop b { font-weight: var(--medium); }
 .now-stop span { white-space: nowrap; font-weight: var(--medium); font-variant-numeric: tabular-nums; }

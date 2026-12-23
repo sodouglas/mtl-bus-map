@@ -6,7 +6,7 @@ import { ink } from "./badges";
 import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type City } from "./cities";
 import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
-import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
+import { between, basisOf, distanceAt, metres, statusOf, timeAt, type Basis, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { asSigned, cornerOf, headed, lettered, signOf, withoutWay, type Place } from "./stations";
 import { goBack, swap } from "./trail";
@@ -520,6 +520,10 @@ const FULL: Record<number, string> = { 0: "Almost empty", 1: "Many seats", 2: "F
 
 const SHOWN = 5;
 
+const BASIS: Record<Basis, string> = { live: "Live", predicted: "Predicted", scheduled: "Scheduled" };
+
+const ago = (seconds: number) => (seconds < 90 ? `${Math.max(0, Math.round(seconds))} s ago` : `${Math.floor(seconds / 60)} min ago`);
+
 export function TripPanel(p: Shared & {
   route: NetworkRoute | null;
   trip: Live | null;
@@ -537,6 +541,7 @@ export function TripPanel(p: Shared & {
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [why, setWhy] = useState(false);
   const { route, trip: v, stopId } = p;
   const stop = stopId ? p.byStop.get(stopId) : undefined;
   if (!route || (!v && !p.ready && !p.missing)) return <p className="note">Finding your vehicle…</p>;
@@ -553,7 +558,7 @@ export function TripPanel(p: Shared & {
         <p className="note">{agency} isn't predicting this {kind}'s stops right now, so where it goes next isn't known. It may be on a detour.</p>
         <dl className="facts">
           <div><dt>Vehicle</dt><dd>{p.row[0]}</dd></div>
-          <div><dt>GPS</dt><dd>{Math.max(0, Math.round(p.now - p.row[6]))} s ago</dd></div>
+          <div><dt>GPS</dt><dd>{ago(p.now - p.row[6])}</dd></div>
         </dl>
         <button type="button" className="quiet" onClick={() => go({ kind: "route", route: route.id, dir: 0 })}>See the rest of the {route.short}</button>
       </>
@@ -587,6 +592,16 @@ export function TripPanel(p: Shared & {
   const d = detailsOf(v, p.lives, p.now);
   const train = route.mode === "subway" && !owner.varies ? trainSize(p.city, route.id) : null;
 
+  const basis = basisOf(v, p.now);
+  const source = v.scheduled
+    ? `This is where the timetable puts the ${kind}. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this ${kind}'s position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
+    : basis === "live"
+    ? "Movement since its last GPS report is estimated."
+    : v.gpsAt
+    ? `Its last GPS report is ${ago(p.now - v.gpsAt).replace(" ago", "")} old, so this is where it should be by now.`
+    : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`;
+  const eta = nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : null;
+
   const neighbour = (label: string, n: Neighbour | null) => n && (
     <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: n.live.trip, stop: null })}>
       <span className="row-main">{label}{headed(n.live) !== headed(v) && <small>to {headed(n.live)}</small>}</span>
@@ -618,14 +633,15 @@ export function TripPanel(p: Shared & {
       <div className="now keep">
         <p className="now-label">
           {!v.started ? "Waiting to leave" : here ? "Stopped at" : "Next stop"}
-          {hasFreshGps(v, p.now) && <span className="now-live" title="Its position comes from its GPS"><i aria-hidden />Live</span>}
+          <button type="button" className={`basis basis--${basis}`} aria-expanded={why} title="Where this position comes from" onClick={() => setWhy(!why)}><i aria-hidden />{BASIS[basis]}</button>
         </p>
         <p className="now-stop">
           <b>{name(v.started ? next : 0)}</b>
-          {!here && v.started && <span>{nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : formatDistance(left)}</span>}
+          {!here && v.started && <span>{eta ?? formatDistance(left)}</span>}
         </p>
         <div className="bar" key={next} style={{ "--p": here ? 1 : v.started ? progress : 0 } as React.CSSProperties} />
-        {v.started && next > 0 && !here && <p className="now-from">{formatDistance(left)} away, after {name(next - 1)}</p>}
+        {v.started && next > 0 && !here && <p className="now-from">{eta ? `${formatDistance(left)} away, after` : "After"} {name(next - 1)}</p>}
+        {why && <p className="now-why">{basis === "live" && v.gpsAt ? `Its GPS reported ${ago(p.now - v.gpsAt)}. ` : ""}{source}</p>}
       </div>
 
       <div className="actions keep" role="group" aria-label="Camera">
@@ -665,17 +681,11 @@ export function TripPanel(p: Shared & {
         {train && <div><dt>Length</dt><dd>{p.city.live && route.id === "S5" ? `2 trams, ${train.metres} m` : route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
         {!train && v.vehicle && <div><dt>Vehicle</dt><dd>{v.vehicle}</dd></div>}
         {p.row?.[8] !== undefined && FULL[p.row[8]] && <div><dt>On board</dt><dd>{FULL[p.row[8]]}</dd></div>}
-        <div><dt>Position</dt><dd>{v.scheduled ? "From the timetable" : v.gpsAt ? `GPS, ${Math.max(0, Math.round(p.now - v.gpsAt))} s ago` : "Estimated"}</dd></div>
+        <div><dt>Position</dt><dd>{v.scheduled ? "From the timetable" : v.gpsAt ? `GPS, ${ago(p.now - v.gpsAt)}` : "From predicted arrivals"}</dd></div>
       </dl>
       {(d.ahead || d.behind) && <div className="neighbours">{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} ahead`, d.ahead)}{neighbour(`${kind[0].toUpperCase()}${kind.slice(1)} behind`, d.behind)}</div>}
 
-      <p className="note">
-        {v.scheduled
-          ? `This is where the timetable puts the ${kind}. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this ${kind}'s position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
-          : v.gpsAt
-          ? "Movement since its last GPS report is estimated."
-          : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`}
-      </p>
+      <p className="note">{source}</p>
     </>
   );
 }
