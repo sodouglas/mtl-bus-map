@@ -7,7 +7,7 @@ import type { Arrivals } from "./arrivals";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
-import { headed, repeats, signOf, type Place } from "./stations";
+import { asSigned, headed, repeats, signOf, type Place } from "./stations";
 import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
@@ -344,7 +344,7 @@ export class Scene {
       this.source("stops").setData(this.points(list.filter((p) => !p.station), true));
       this.source("stations").setData(lines(stations.flatMap((p) => p.dots.map((at) => point(at, { id: p.id })))));
       const named = stations.map((p) => {
-        const serving = p.routes.flatMap((id) => this.routes.get(id) ?? []);
+        const serving = asSigned(p.routes.flatMap((id) => this.routes.get(id) ?? []));
         const badges = `lines ${p.routes.join(" ")}`;
         if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving), { pixelRatio: 2 });
         return point([p.lon, p.lat], { id: p.id, name: p.name, badges, lines: serving.length, outside: this.numbers(p.outside, 6) });

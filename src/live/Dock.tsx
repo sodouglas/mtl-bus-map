@@ -17,7 +17,7 @@ export function Status({ agency, source, now, asOf, failing }: { agency: string;
   return failing || age > 120
     ? <span className="status status--old"><i aria-hidden />Interrupted<span>, last update {ago} ago</span></span>
     : source === "mixed" ? <span className="status"><i aria-hidden />Buses live, {ago} ago<span>, trains scheduled</span></span>
-    : source === "mixed+" ? <span className="status"><i aria-hidden />Buses and exo live, {ago} ago<span>, others scheduled</span></span>
+    : source === "mixed+" ? <span className="status"><i aria-hidden />Buses<span> and exo</span> live, {ago} ago<span>, others scheduled</span></span>
     : <span className="status"><i aria-hidden />Live, <span>updated </span>{ago} ago</span>;
 }
 

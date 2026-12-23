@@ -98,7 +98,7 @@ Every push to `main` deploys two copies of the site:
 ## Data and credits
 
 - TTC: [Open Government Licence – Toronto](https://open.toronto.ca/open-data-licence/)
-- STM: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- STM, REM and exo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
 - Place search on the route map: [Photon](https://photon.komoot.io)
 

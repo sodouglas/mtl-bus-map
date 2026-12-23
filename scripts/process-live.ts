@@ -88,15 +88,17 @@ const REM: Source[] = [
     prefix: "R",
     keep: () => true,
     calendar: true,
-    // Without "Station", so that McGill and Édouard-Montpetit join the metro's stations.
-    tidy: (name) => name.replace(/^Station /i, ""),
+    // "Station McGill - Quai 1" → "McGill", which joins the metro's station. "A4 - Deux-Montagnes / A1 - Brossard" → "Deux-Montagnes / Brossard".
+    tidy: (name) => name.replace(/^Station /i, "").replace(/( -)? Quai \d+$/i, "").replace(/\bA\d - /g, "").replace("Du-Ruisseau", "Du Ruisseau"),
+    // Every line ends at Brossard (A1), so its other end tells them apart: A4, A3, or A1 for the one that turns back at Bois-Franc.
+    short: (given) => given.split("-")[0],
   },
 ];
 
 const EXO: Source[] = [
   {
     file: "exo-trains.zip",
-    url: "https://exo.quebec/xdata/trains/google_transit.zip",
+    url: "https://exo.quebec/uploads/ressources-telechargeables/a-propos/donnees-ouvertes/trains/google_transit.zip",
     prefix: "X",
     keep: (_id, type) => type === "2",
     calendar: true,

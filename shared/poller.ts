@@ -66,7 +66,7 @@ export const REM: Agency = {
 
 /** Commuter trains. exo doesn't say how often a key may ask, so this stays as gentle as for STM. */
 export const exo = (key: string | undefined): Agency => {
-  const url = (feed: string) => `https://exo.chrono-saeiv.com/api/opendata/v1/TRAINS/${feed}?token=${encodeURIComponent(key?.trim() ?? "")}`;
+  const url = (feed: string) => `https://exo.chrono-saeiv.com/api/opendata/v1/TRAINS/${feed}`;
   return {
     name: "exo",
     feeds: {
@@ -74,6 +74,7 @@ export const exo = (key: string | undefined): Agency => {
       subway: { url: url("tripupdate"), every: 60 },
       alerts: { url: url("alert"), every: 120 },
     },
+    headers: { "Ocp-Apim-Subscription-Key": key?.trim() ?? "" },
     prefix: "X",
     onlyTrains: true,
     alerts: (bytes) => decodeAlerts(bytes, (id) => `X${id}`, (id) => `X${id}`),

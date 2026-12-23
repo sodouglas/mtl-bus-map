@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StopRow } from "../../shared/liveTypes.ts";
-import { repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
+import { asSigned, repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
 
 const rows: StopRow[] = [
   ["10", "Spadina Station", -79.404, 43.6672, ["510"]],
@@ -65,4 +65,9 @@ test("street stops belong to the station they name, only when it is close", () =
 test("two sides of one street are named once", () => {
   const pair = toPlaces([["1", "Sherbrooke / Saint-Denis", -73.57, 45.518, ["24"]], ["2", "Sherbrooke / Saint-Denis", -73.5702, 45.5181, ["24"]], ["3", "Sherbrooke / Saint-Denis", -73.6, 45.55, ["24"]]], () => false).list;
   assert.deepEqual([...repeats(pair)], ["2"]);
+});
+
+test("the REM's branches are listed as line A, once", () => {
+  const route = (id: string, short: string) => ({ id, short, name: "", mode: "subway" as const, color: "#73a400", lines: [] });
+  assert.deepEqual(asSigned([route("RS1", "A4"), route("RS2", "A1"), route("S1", "1")]).map((r) => r.short), ["A", "1"]);
 });

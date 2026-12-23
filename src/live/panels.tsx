@@ -6,7 +6,7 @@ import { agencyOf, isLive, type AgencyId, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { headed, signOf, type Place } from "./stations";
+import { asSigned, headed, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseView, type View } from "./view";
 
@@ -67,7 +67,9 @@ function Sign({ route, head }: { route: NetworkRoute; head: string }) {
 
 /** The lines at a station, or the route numbers at a stop. */
 function Lines({ ids, routeById, except }: { ids: string[]; routeById: Map<string, NetworkRoute>; except?: string }) {
-  const routes = ids.filter((id) => id !== except).flatMap((id) => routeById.get(id) ?? []);
+  // On one REM branch, the others aren't a place to change.
+  const same = (id: string) => id === except || (id.startsWith("R") && !!except?.startsWith("R"));
+  const routes = asSigned(ids.filter((id) => !same(id)).flatMap((id) => routeById.get(id) ?? []));
   return routes.length ? <span className="lines">{routes.slice(0, 5).map((r) => <Badge key={r.id} route={r} />)}</span> : null;
 }
 

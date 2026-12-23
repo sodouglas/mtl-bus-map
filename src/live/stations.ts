@@ -1,5 +1,5 @@
 /** Turns the schedule's platforms into the stations riders know. No DOM, no map. */
-import type { StopRow } from "../../shared/liveTypes";
+import type { NetworkRoute, StopRow } from "../../shared/liveTypes";
 import { metres, type Live } from "./motion";
 
 /** A stop, or a whole station with every platform and line merged into it. */
@@ -39,6 +39,12 @@ export function signOf(head: string): { number: string | null; way: string | nul
 }
 
 export const headed = (v: { pattern: Pick<Live["pattern"], "head"> }) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");
+
+/** The REM's branches share most stations, so a list of lines shows them as one: line A. */
+export function asSigned(routes: NetworkRoute[]): NetworkRoute[] {
+  const rem = routes.find((r) => r.id.startsWith("R"));
+  return routes.flatMap((r) => (r === rem ? { ...r, short: "A" } : r.id.startsWith("R") ? [] : r));
+}
 
 /** Street stops further from the station than this keep their own name. */
 const BESIDE = 350;

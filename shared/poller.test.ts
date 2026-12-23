@@ -158,8 +158,8 @@ test("without its key, STM is never called and the page is told so", async () =>
   assert.equal(poller.calls, 0);
 });
 
-test("exo's trains get ids of their own, and its key goes in the address", async () => {
-  const asked: string[] = [];
+test("exo's trains get ids of their own, and its key never goes in the address", async () => {
+  const asked: [string, RequestInit][] = [];
   const message = (now: number) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({
     header: { gtfsRealtimeVersion: "2.0", timestamp: now },
     entity: [
@@ -168,12 +168,16 @@ test("exo's trains get ids of their own, and its key goes in the address", async
       { id: "3", alert: { effect: 1, informedEntity: [{ routeId: "1" }], headerText: { translation: [{ text: "Aucun service", language: "fr" }] } } },
     ],
   })).finish());
-  const poller = new Poller(exo(" a+b "), (async (url: string) => (asked.push(url), new Response(message(1_000_000)))) as unknown as typeof fetch, () => 1_000_000);
+  const poller = new Poller(exo(" k1 "), (async (url: string, init: RequestInit) => (asked.push([url, init]), new Response(message(1_000_000)))) as unknown as typeof fetch, () => 1_000_000);
   const first = async (path: string) => JSON.parse((await respond(poller, path)).body).rows[0];
   assert.deepEqual((await first("/vehicles")).slice(0, 3), ["61", "X1", "t1"]);
   assert.deepEqual((await first("/subway")).slice(0, 2), ["t1", "X1"]);
   assert.deepEqual((await first("/alerts")).slice(0, 3), ["closed", "Aucun service", ["X1"]]);
-  assert.ok(asked.every((url) => url.endsWith("?token=a%2Bb")), asked.join());
+  assert.equal(asked.length, 3);
+  for (const [url, { headers }] of asked) {
+    assert.ok(!url.includes("k1"));
+    assert.equal((headers as Record<string, string>)["Ocp-Apim-Subscription-Key"], "k1");
+  }
 });
 
 test("without its key, exo is never called", async () => {
