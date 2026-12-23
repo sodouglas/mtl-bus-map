@@ -68,6 +68,8 @@ export interface City {
   models: Record<string, Vehicle>;
   /** The colours on the agency's signs, by the colour in its schedule files, where the two differ. */
   signs?: Record<string, string>;
+  /** What its stop signs add to a direction, as in "Northbound". STM just says "165 North", so it has none. */
+  bound?: string;
   /** Fonts close to the ones on the agency's signs, for the numbers of lines and of bus and streetcar routes. */
   numbers: { line: string; route: string };
   credit: string;
@@ -87,6 +89,7 @@ export const CITIES: Record<City["id"], City> = {
     models: { S1: "rocket", S2: "t1", S4: "rocket", S5: "freedom", S6: "citadis", streetcar: "outlook", bus: "ttc-bus" },
     // Lines 1, 2, 4, 5 and 6 as drawn in TTC's Signage and Wayfinding Standards (November 2023), 3.5.1. Bus and streetcar colours already match.
     signs: { "#d5c82b": "#ffcb05", "#008000": "#00a651", "#b300b3": "#b30075", "#ff8000": "#f58220", "#808080": "#939598" },
+    bound: "bound",
     // TTC's own for routes is Swiss 721, which isn't free.
     numbers: { line: GEIST, route: `"Roboto Condensed", ${GEIST}` },
     credit: "Transit data: TTC, Open Government Licence – Toronto",
