@@ -68,7 +68,7 @@ export interface City {
   models: Record<string, Vehicle>;
   /** The colours on the agency's signs, by the colour in its schedule files, where the two differ. */
   signs?: Record<string, string>;
-  /** What its stop signs add to a direction, as in "Northbound". STM just says "165 North", so it has none. */
+  /** What its stop signs add to a direction, as in "Northbound". STM just says "North", so it has none. */
   bound?: string;
   /** Fonts close to the ones on the agency's signs, for the numbers of lines and of bus and streetcar routes. */
   numbers: { line: string; route: string };
