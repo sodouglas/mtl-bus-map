@@ -231,19 +231,22 @@ function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapsho
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
 const ALERT_KIND: Record<number, AlertRow[0]> = { 1: "closed", 4: "detour", 2: "change", 3: "change", 5: "change", 6: "change", 7: "change", 9: "change", 11: "access" };
+const ONE_TRIP = /\btrip leaving\b/i;
+const OVER = /^reinstated\b|\b(?:detour|delay) has cleared\b/i;
 /**
  * `line` and `stop` turn the feed's ids into ours. With `whole`, only an alert that names no stop closes a line,
- * since a closed line's trains are taken off the map.
+ * since a closed line's trains are taken off the map. TransLink also sends one such alert for each cancelled
+ * trip, and keeps alerts whose text says they are over.
  */
 function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string, whole = false): Snapshot<AlertRow> {
   const feed = FeedMessage.decode(bytes);
   const rows: AlertRow[] = [];
   for (const { alert: a } of feed.entity) {
     const effect = ALERT_KIND[a?.effect ?? 0];
-    const kind = whole && effect === "closed" && a?.informedEntity?.some((e) => e.stopId) ? "change" : effect;
     const texts = a?.headerText?.translation ?? [];
     const text = (texts.find((t) => t.language?.startsWith("en")) ?? texts[0])?.text.replace(/^[\s–-]+/, "").trim();
-    if (!a || !kind || !text) continue;
+    if (!a || !effect || !text || (whole && OVER.test(text))) continue;
+    const kind = whole && effect === "closed" && (ONE_TRIP.test(text) || a.informedEntity?.some((e) => e.stopId)) ? "change" : effect;
     const about = a.informedEntity ?? [];
     const routes = [...new Set(about.flatMap((e) => (e.routeId ? [line(e.routeId)] : [])))];
     // A closed line lists every stop it misses, which nobody needs. Lifts only have stops.
