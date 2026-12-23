@@ -194,6 +194,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .alerts + .around h2 { margin-top: 0; border-top: 0; }
 /* Tall from the start, so that opening the panel and loading the list don't change its height twice. */
 .around { min-height: 300px; }
+/* Stays up while the rows scroll. The panel's padding counts, so -12px is its top edge. */
+.around h2 { position: sticky; z-index: 1; top: -12px; }
+.around .row { scroll-margin-top: 40px; }
 /* One line each, so that more fit: a long stop name gives way, its distance doesn't. */
 .around .from { display: flex; gap: 8px; white-space: nowrap; }
 .around .badge { flex: none; min-width: 42px; font-size: 17px; line-height: 24px; }
@@ -387,6 +390,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   /* Lies in the panel's top padding and stays there while the list scrolls under it. */
   .grip { position: sticky; z-index: 3; top: -12px; display: grid; place-items: center; height: 12px; margin: -12px -12px 0; background: var(--solid); pointer-events: none; }
   .grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); }
+  .around h2 { top: 0; }
   .onward { margin-bottom: calc(-12px - env(safe-area-inset-bottom)) !important; padding-bottom: env(safe-area-inset-bottom); }
   .compass { display: none; }
   .count--told ~ .find { padding-right: 38px; }
