@@ -13,6 +13,8 @@ export interface NetworkRoute {
   color: string;
   /** Its sign is blue on white with a moon, as TTC's Blue Night routes are. Set by the page, not in the file. */
   night?: boolean;
+  /** A ferry. It is grouped with the trains, but must not be called one. */
+  boat?: boolean;
   /** One simplified [lon, lat] line per direction. */
   lines: [number, number][][];
 }
@@ -56,6 +58,7 @@ export interface RouteFile {
   trips: Record<string, [pattern: number, profile: number, start: number, service?: number]>;
 }
 
+/** The bearing is -1 when the agency doesn't send one. */
 /** [vehicle id, route id, trip id, lon, lat, bearing, fix time, stop sequence, how full (GTFS's own code), if sent] */
 export type VehicleRow = [string, string, string, number, number, number, number, number, number?];
 /** [stop sequence, predicted unix time] */

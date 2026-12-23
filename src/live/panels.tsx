@@ -2,14 +2,15 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAround, arrivalsAt, shownMinutes } from "./arrivals";
 import { ink } from "./badges";
-import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
+import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type City } from "./cities";
 import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { asSigned, cornerOf, headed, lettered, signOf, type Place } from "./stations";
+import { asSigned, cornerOf, headed, lettered, signOf, withoutWay, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseCity, parseView, type View } from "./view";
+import { zoned } from "./zone";
 
 export interface Me {
   lon: number;
@@ -45,8 +46,8 @@ const walkTo = (me: Me | null, p: Place) => {
   return m < WALKABLE ? walkSeconds(m) : null;
 };
 
-const clockTime = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
-const clockHour = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", hourCycle: "h23" });
+const clockTime = zoned("en-CA", { hour: "numeric", minute: "2-digit" });
+const clockHour = zoned("en-CA", { hour: "numeric", hourCycle: "h23" });
 const clock = (t: number) => clockTime.format(t * 1000);
 
 function lateText(late: number): string {
@@ -93,6 +94,7 @@ function Lines({ ids, routeById, except }: { ids: string[]; routeById: Map<strin
 }
 
 const KIND: Record<Mode, string> = { subway: "train", streetcar: "streetcar", bus: "bus" };
+const kindOf = (r: NetworkRoute) => (r.boat ? "ferry" : KIND[r.mode]);
 
 /** Returns to the view the rider came from, named so they know which. `parent` is for shared links. */
 function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View }) {
@@ -101,7 +103,7 @@ function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View
   const name =
     to.kind === "city" ? (from === null ? city : parseCity(from)).name
     : to.kind === "stop" ? byStop.get(to.stop)?.name
-    : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${KIND[route.mode]}`);
+    : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${kindOf(route)}`);
   return (
     <button type="button" className="back" onClick={() => goBack(parent)}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 5-7 7 7 7" /></svg>
@@ -155,7 +157,7 @@ function planned(city: City, routes: NetworkRoute[], down: AgencyId[]): string {
   const now = shown.filter((a) => a.source === "either" && down.includes(a.id));
   const names = (list: string[]) => list.join(" and ");
   return [
-    `${names(never.map((a) => a.trains))} trains follow the timetable, because ${names(never.map((a) => a.name))} ${never.length > 1 ? "don't" : "doesn't"} publish where they are.`,
+    `${names(never.map((a) => a.trains))}${routes.some((r) => r.boat) ? "" : " trains"} follow the timetable, because ${names(never.map((a) => a.name))} ${never.length > 1 ? "don't" : "doesn't"} publish where they are.`,
     ...now.map((a) => `${a.name} trains do too for now, because its live data isn't available.`),
   ].join(" ");
 }
@@ -253,7 +255,7 @@ export function CityPanel(p: Shared & {
   const { query } = p;
 
   const onLine = (id: string) => p.lives.get(id)?.filter((v) => v.started).length ?? 0;
-  const trains = [...p.lives.keys()].reduce((n, id) => n + onLine(id), 0);
+  const trains = [...p.lives.keys()].reduce((n, id) => n + (p.routeById.get(id)?.boat ? 0 : onLine(id)), 0);
   const counts = useMemo(() => {
     const c: Record<Mode, number> = { subway: trains, streetcar: 0, bus: 0 };
     for (const r of p.vehicles?.rows ?? []) c[p.routeById.get(r[1])?.mode ?? "bus"]++;
@@ -280,10 +282,10 @@ export function CityPanel(p: Shared & {
     const stops = p.places
       .filter((s) => !p.only || s.routes.some((id) => p.routeById.get(id)?.mode === p.only))
       // By day, a stop with only night buses has nothing to catch.
-      .filter((s) => hour < 6 || !s.routes.every((id) => /^3\d\d$/.test(p.routeById.get(id)?.short ?? "")))
+      .filter((s) => hour < 6 || !s.routes.every((id) => isNight(p.city, p.routeById.get(id)?.short ?? "")))
       .map((s) => ({ s, m: metres(lon, lat, s.lon, s.lat) })).filter(({ m }) => m < 800).sort((a, b) => a.m - b.m).slice(0, 24).map(({ s }) => s);
     return { stops, mine };
-  }, [p.here, p.me, p.places, p.only, p.routeById, hour]);
+  }, [p.city, p.here, p.me, p.places, p.only, p.routeById, hour]);
 
   const placeRow = (s: Place) => (
     <li key={s.id}>
@@ -297,7 +299,7 @@ export function CityPanel(p: Shared & {
   const local = around && new Set(around.stops.flatMap((s) => [...s.routes, ...s.outside]));
   const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length && (!local || a[2].some((id) => local.has(id))) && (!p.only || a[2].some((id) => p.routeById.get(id)?.mode === p.only)));
   const closed = new Set(urgent.flatMap((a) => (a[0] === "closed" ? a[2] : [])));
-  const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short));
+  const day = p.routes.filter((r) => r.mode !== "bus" && !isNight(p.city, r.short));
 
   return (
     <>
@@ -326,7 +328,7 @@ export function CityPanel(p: Shared & {
             </li>
           ))}
           {found.places.map((s) => placeRow(s))}
-          {!found.routes.length && !found.places.length && <li className="note">Nothing matches. Try a name like “{p.city.live ? "Spadina" : "Berri"}”.</li>}
+          {!found.routes.length && !found.places.length && <li className="note">Nothing matches. Try a name like “{p.city.example}”.</li>}
         </ul>
       ) : (
         <>
@@ -362,10 +364,11 @@ export function CityPanel(p: Shared & {
           {!around && lists("subway") && !p.city.live && <p className="note">{planned(p.city, p.routes, p.down)}{p.missing && " Live buses and service alerts aren't available right now."}</p>}
         </>
       )}
-      <a className="onward" href={`${import.meta.env.BASE_URL}map`}>
+      {p.city.routeMap && <a className="onward" href={`${import.meta.env.BASE_URL}map`}>
         Find a route between two places
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-      </a>
+      </a>}
+      {p.city.legend && <p className="note legend">{p.city.legend}</p>}
     </>
   );
 }
@@ -422,7 +425,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
                   )}
                   <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: v.trip, stop: null })}>
                     <i className={`dot${timed ? ` dot--${statusOf(v.late)}` : ""}`} style={timed ? undefined : { background: route.color }} aria-hidden />
-                    <span className="row-main">{stop?.name ?? "On route"}<small>to {headed(v)}</small></span>
+                    <span className="row-main">{stop ? withoutWay(stop.name) : "On route"}<small>to {headed(v)}</small></span>
                     <span className="row-side">{timed ? lateText(v.late) : due(next[1] - p.now)}</span>
                   </button>
                 </li>
@@ -504,7 +507,7 @@ export function TripPanel(p: Shared & {
   if (!route || (!v && !p.ready && !p.missing)) return <p className="note">Finding your vehicle…</p>;
 
   const back = <Back {...p} parent={p.chosen && stop ? { kind: "stop", stop: stop.id } : { kind: "route", route: route.id, dir: v?.pattern.dir ?? 0 }} />;
-  const kind = KIND[route.mode];
+  const kind = kindOf(route);
   const owner = agencyOf(p.city, route.id);
   const agency = owner.name;
   if (!v || !stop || !stopId) {
@@ -536,7 +539,7 @@ export function TripPanel(p: Shared & {
   const walk = walkTo(p.me, stop);
   const spare = walk !== null && wait !== null ? wait - walk : null;
 
-  const name = (i: number) => p.byStop.get(v.pattern.stops[i])?.name ?? "";
+  const name = (i: number) => withoutWay(p.byStop.get(v.pattern.stops[i])?.name ?? "");
   const last = v.pattern.stops.length - 1;
   const { next, progress, left } = between(v, at);
   const nextTime = timeAt(v, v.pattern.stops[next], p.now);
@@ -630,7 +633,7 @@ export function TripPanel(p: Shared & {
 
       <p className="note">
         {v.scheduled
-          ? `This is where the timetable puts the train. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this train's position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
+          ? `This is where the timetable puts the ${kind}. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this ${kind}'s position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
           : v.gpsAt
           ? "Movement since its last GPS report is estimated."
           : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`}

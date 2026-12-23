@@ -64,7 +64,11 @@ export function asSigned(routes: NetworkRoute[]): NetworkRoute[] {
 const BESIDE = 350;
 
 /** Other names street stops use for a station. */
-const ALSO: Record<string, string[]> = { "Bloor-Yonge": ["Bloor", "Yonge"], "Main St": ["Main Street"] };
+const ALSO: Record<string, string[]> = { "Bloor-Yonge": ["Bloor", "Yonge"], "Main St": ["Main Street"],
+  // Vancouver
+  "Brentwood Town Centre": ["Brentwood"], "Joyce-Collingwood": ["Joyce"], "Lake City Way": ["Lake City"], "Langara-49th Avenue": ["Langara-49th"], "Lougheed Town Centre": ["Lougheed"],
+  "Oakridge-41st Avenue": ["Oakridge-41st Ave"], "Production Way-University": ["Production Way", "Production"], "Scott Road": ["Scott Rd"], "Sperling-Burnaby Lake": ["Sperling"],
+};
 
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’']/g, "").replace(/[–—]/g, "-").toLowerCase();
 
@@ -82,7 +86,7 @@ export function withoutStation(stop: string, station: string): string | null {
       while (end < stop.length && plain(stop.slice(i, end)).length < plain(phrase).length) end++;
       if (plain(stop.slice(i, end)) !== plain(phrase) || /[\p{L}\d]/u.test(stop[end] ?? "")) continue;
       const rest = `${stop.slice(0, i)} ${stop.slice(end)}`.replace(/\(\s*\)?\s*$/, "").replace(/\(\s*\)/, "").replace(/\s+/g, " ").trim();
-      return rest.replace(/^(at|[-–/])\s+/i, "").replace(/^\((.*)\)$/, "$1").replace(/\s+[-–/]$/, "").trim();
+      return rest.replace(/^(at|[-–/@])\s+/i, "").replace(/^\((.*)\)$/, "$1").replace(/\s+[-–/]$/, "").trim();
     }
   }
   return null;
@@ -172,8 +176,11 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
   return { list: [...stations, ...list], byStop };
 }
 
+/** "Southbound Howe St @ Davie St" → "Howe St @ Davie St", for a vehicle whose direction is already known. */
+export const withoutWay = (name: string) => name.replace(/^(North|South|East|West)bound /, "");
+
 /** A stop's name without the side of the street, for when the direction of travel says it. */
-export const cornerOf = (p: Pick<Place, "name">) => p.name.replace(/ (North|South|East|West) Side$/, "");
+export const cornerOf = (p: Pick<Place, "name">) => withoutWay(p.name.replace(/ (North|South|East|West) Side$/, ""));
 
 /** The same for every stop at one corner, whichever street its name puts first. */
-export const cornerKey = (p: Pick<Place, "name">) => cornerOf(p).split(/ at | \/ /).sort().join(" ");
+export const cornerKey = (p: Pick<Place, "name">) => cornerOf(p).split(/ at | @ | \/ /).sort().join(" ");

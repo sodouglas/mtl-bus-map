@@ -5,7 +5,7 @@ import { AGENCIES, Poller, respond } from "./shared/poller.ts";
 
 /** Serves /api/<agency>/* in dev and preview with the same poller the Worker uses. */
 function liveApi(): Plugin {
-  const keys = { STM_API_KEY: process.env.STM_API_KEY, EXO_API_KEY: process.env.EXO_API_KEY };
+  const keys = { STM_API_KEY: process.env.STM_API_KEY, EXO_API_KEY: process.env.EXO_API_KEY, TRANSLINK_API_KEY: process.env.TRANSLINK_API_KEY };
   const pollers = Object.fromEntries(Object.entries(AGENCIES).map(([id, agency]) => [`/api/${id}`, new Poller(agency(keys))]));
   type Server = { middlewares: { use(path: string, fn: (req: { url?: string }, res: import("node:http").ServerResponse) => void): void } };
   const mount = (server: Server) => {

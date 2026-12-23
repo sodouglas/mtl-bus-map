@@ -3,6 +3,8 @@ import { test } from "node:test";
 import type { RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
 import { distanceAt } from "./motion.ts";
 import { fromGps, mixedLives, runsOn, scheduledLives, serviceDay } from "./schedule.ts";
+import { CITIES } from "./cities.ts";
+import { setZone } from "./zone";
 
 const shape: ShapePoint[] = [[-73.6, 45.5, 0], [-73.6, 45.52, 2226]];
 const weekdays = { days: "1111100", from: "20261026", to: "20261230", added: [], removed: ["20261225"] };
@@ -110,4 +112,14 @@ test("an expired file keeps its usual days for two weeks", () => {
   assert.deepEqual(scheduledLives(usual, at("2027-01-05T17:01:00-05:00")).map((v) => v.trip), ["day"]);
   assert.deepEqual(scheduledLives(usual, at("2027-01-09T17:01:00-05:00")), []);
   assert.deepEqual(scheduledLives(usual, at("2027-01-19T17:01:00-05:00")), []);
+});
+
+test("the day starts at the open city's midnight", () => {
+  setZone(CITIES.vancouver.zone);
+  try {
+    assert.deepEqual(serviceDay(at("2026-12-21T23:30:00-07:00")), { date: "20261221", weekday: 0, zero: at("2026-12-21T00:00:00-07:00") });
+    assert.deepEqual(scheduledLives(file, at("2026-12-22T17:01:00-07:00")).map((v) => v.trip), ["day"]);
+  } finally {
+    setZone("America/Toronto");
+  }
 });

@@ -13,7 +13,9 @@
  * REM: like the metro, only a timetable. exo trains: live with a key, and from the timetable
  * without one, so its files say which days each trip runs too.
  *
- * Usage: npm run process-live [-- ttc|stm|rem|exo] [--fresh]
+ * TransLink: buses are live with a key. SkyTrain, the West Coast Express and SeaBus only have a timetable.
+ *
+ * Usage: npm run process-live [-- ttc|stm|rem|exo|translink] [--fresh]
  *
  * Output (public/live/<agency>/, gitignored):
  *   network.json      routes + one simplified line per direction, for the city view
@@ -45,6 +47,10 @@ interface Source {
   tidy?: (name: string) => string;
   /** What riders call a line, when it isn't the short name in the file. */
   short?: (given: string, long: string) => string;
+  /** What a trip's sign says about where it goes. Without it, `tidy`. */
+  sign?: (head: string) => string;
+  /** For routes without a colour in the file. */
+  color?: string;
 }
 
 const TTC: Source[] = [
@@ -112,6 +118,39 @@ const EXO: Source[] = [
     tidy: (name) => name.replace(/^Gare (?!Centrale)/i, "").replace(/^\d+ - /, ""),
     // The file says VH. Signs and maps say 11.
     short: (given, long) => /^(\d+) - /.exec(long)?.[1] ?? given,
+  },
+];
+
+/**
+ * "119 Kingsway/To Metrotown Station" and "Expo Line To Waterfront" → where they go. "099 UBC" → "UBC".
+ * TransLink's signs name the number apart, and the page does too.
+ */
+const destination = (head: string) => head.replace(/^[A-Z]?\d+ /, "").replace(/^.*[\s/]To /i, "").replace(/ NightBus$/, "");
+
+const TRANSLINK: Source[] = [
+  {
+    file: "translink.zip",
+    url: "https://gtfs-static.translink.ca/gtfs/google_transit.zip",
+    prefix: "S",
+    // SkyTrain, West Coast Express, SeaBus.
+    keep: (_id, type) => ["1", "2", "4"].includes(type),
+    calendar: true,
+    platforms: true,
+    // "Waterfront Station @ Platform 1", "Waterfront Station Eastbound" → "Waterfront", which joins all three.
+    tidy: (name) => name.replace(/ (@ .*|(North|South|East|West)bound|Unload Only)$/, "").replace(/ Station$/, ""),
+    // They have names, not numbers. A badge has room for one letter.
+    short: (_given, long) => long[0],
+    sign: destination,
+  },
+  {
+    file: "translink.zip",
+    url: "https://gtfs-static.translink.ca/gtfs/google_transit.zip",
+    prefix: "",
+    keep: (_id, type) => type === "3",
+    // The file says 099. Signs say 99.
+    short: (given) => given.replace(/^0+/, ""),
+    sign: destination,
+    color: "0b5cab",
   },
 ];
 
@@ -266,7 +305,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
       const type = g("route_type");
       if (!src.keep(id, type)) return;
       const mode: Mode = src.prefix ? "subway" : type === "0" ? "streetcar" : "bus";
-      routes.set(id, { id: src.prefix + id, short: src.short?.(g("route_short_name"), g("route_long_name")) ?? g("route_short_name"), name: tidy(g("route_long_name")), mode, color: `#${g("route_color") || "da251d"}`, lines: [] });
+      routes.set(id, { id: src.prefix + id, short: src.short?.(g("route_short_name"), g("route_long_name")) ?? g("route_short_name"), name: tidy(g("route_long_name")), mode, color: `#${g("route_color") || (src.color ?? "da251d")}`, ...(type === "4" && { boat: true }), lines: [] });
     });
 
     const services: Service[] = [];
@@ -288,7 +327,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
     const usedShapes = new Set<string>();
     await eachRow(zip, "trips.txt", (g) => {
       if (!routes.has(g("route_id"))) return;
-      trips.set(g("trip_id"), { route: g("route_id"), dir: Number(g("direction_id")) || 0, head: tidy(g("trip_headsign")), shape: g("shape_id"), service: serviceAt.get(g("service_id")) });
+      trips.set(g("trip_id"), { route: g("route_id"), dir: Number(g("direction_id")) || 0, head: (src.sign ?? tidy)(g("trip_headsign")), shape: g("shape_id"), service: serviceAt.get(g("service_id")) });
       usedShapes.add(g("shape_id"));
     });
 
@@ -457,7 +496,7 @@ async function reuse(folder: string): Promise<void> {
 }
 
 /** The map works without these, so having no schedule at all must not stop a deploy. */
-const EXTRA = ["rem", "exo"];
+const EXTRA = ["rem", "exo", "translink"];
 
 function leaveOut(folder: string): void {
   const outDir = join(root, "public/live", folder);
@@ -469,7 +508,7 @@ function leaveOut(folder: string): void {
 }
 
 const only = process.argv.slice(2).find((a) => !a.startsWith("-"));
-for (const [folder, sources] of [["ttc", TTC], ["stm", STM], ["rem", REM], ["exo", EXO]] as const) {
+for (const [folder, sources] of [["ttc", TTC], ["stm", STM], ["rem", REM], ["exo", EXO], ["translink", TRANSLINK]] as const) {
   if (only && only !== folder) continue;
   try {
     await build(folder, sources);
