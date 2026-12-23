@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import { Poller, TTC, respond, stm, type Agency } from "./poller.ts";
+import { Poller, REM, TTC, exo, respond, stm, type Agency } from "./poller.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -156,6 +156,38 @@ test("without its key, STM is never called and the page is told so", async () =>
   const { poller } = setup(() => new Response("no"), stm(undefined));
   assert.equal((await respond(poller, "/vehicles")).status, 501);
   assert.equal(poller.calls, 0);
+});
+
+test("exo's trains get ids of their own, and its key goes in the address", async () => {
+  const asked: string[] = [];
+  const message = (now: number) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: "2.0", timestamp: now },
+    entity: [
+      { id: "1", vehicle: { trip: { tripId: "t1", routeId: "1" }, vehicle: { id: "61" }, position: { latitude: 45.4, longitude: -73.9 }, timestamp: now } },
+      { id: "2", tripUpdate: { trip: { tripId: "t1", routeId: "1" }, stopTimeUpdate: [{ stopSequence: 3, arrival: { time: now + 60 } }] } },
+      { id: "3", alert: { effect: 1, informedEntity: [{ routeId: "1" }], headerText: { translation: [{ text: "Aucun service", language: "fr" }] } } },
+    ],
+  })).finish());
+  const poller = new Poller(exo(" a+b "), (async (url: string) => (asked.push(url), new Response(message(1_000_000)))) as unknown as typeof fetch, () => 1_000_000);
+  const first = async (path: string) => JSON.parse((await respond(poller, path)).body).rows[0];
+  assert.deepEqual((await first("/vehicles")).slice(0, 3), ["61", "X1", "t1"]);
+  assert.deepEqual((await first("/subway")).slice(0, 2), ["t1", "X1"]);
+  assert.deepEqual((await first("/alerts")).slice(0, 3), ["closed", "Aucun service", ["X1"]]);
+  assert.ok(asked.every((url) => url.endsWith("?token=a%2Bb")), asked.join());
+});
+
+test("without its key, exo is never called", async () => {
+  const { poller } = setup(() => new Response("no"), exo(undefined));
+  assert.equal((await respond(poller, "/subway")).status, 501);
+  assert.equal(poller.calls, 0);
+});
+
+test("the REM's alerts hold even when its file is old", async () => {
+  const { poller } = setup(() => new Response(new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: "2.0", timestamp: 1 },
+    entity: [{ id: "1", alert: { effect: 1, informedEntity: [{ routeId: "A" }], headerText: { translation: [{ text: "No service", language: "en" }] } } }],
+  })).finish())), REM);
+  assert.deepEqual(JSON.parse((await respond(poller, "/alerts")).body).rows[0].slice(0, 3), ["closed", "No service", ["RA"]]);
 });
 
 test("STM stays well inside its daily limit", async () => {

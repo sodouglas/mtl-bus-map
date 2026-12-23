@@ -8,7 +8,7 @@ import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { headed, repeats, signOf, type Place } from "./stations";
-import type { City } from "./cities";
+import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
 import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
@@ -651,7 +651,7 @@ export class Scene {
     return d;
   }
 
-  private size = (mode: Mode, route: string) => (mode === "subway" ? (this.city.trainOn?.[route] ?? this.city.train) : SIZE[mode]);
+  private size = (mode: Mode, route: string) => (mode === "subway" ? trainOf(this.city, route) : SIZE[mode]);
 
   /** Seen from far away, full-size vehicles would hide the lines they run on. */
   private shrink = () => Math.max(0.6, Math.min(1, (this.map.getZoom() - 8.5) / 3.7));

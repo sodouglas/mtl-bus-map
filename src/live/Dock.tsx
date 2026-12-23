@@ -1,29 +1,29 @@
 import { useEffect, useState, type Ref } from "react";
-import type { City } from "./cities";
 import type { Locate } from "./panels";
 
 const clock = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit" });
 const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", weekday: "short", month: "short", day: "numeric" });
 
-/** Where what's on screen comes from. "mixed" is Montréal: buses are live, the metro never is. */
-export type Source = "live" | "mixed" | "planned" | "none";
+/** Where what's on screen comes from. "mixed" is Montréal: buses are live, exo's trains may be ("mixed+"), the metro and the REM never are. */
+export type Source = "live" | "mixed" | "mixed+" | "planned" | "none";
 
 /** Whether what's on the map is live, in a few words. */
-export function Status({ city, source, now, asOf, failing }: { city: City; source: Source; now: number; asOf: number | undefined; failing: boolean }) {
+export function Status({ agency, source, now, asOf, failing }: { agency: string; source: Source; now: number; asOf: number | undefined; failing: boolean }) {
   if (source === "planned") return <span className="status status--planned"><i aria-hidden />Scheduled, not live</span>;
   if (source === "none") return <span className="status status--planned"><i aria-hidden />No live data</span>;
-  if (!asOf) return <span className="status status--old"><i aria-hidden />{failing ? `Can't reach the ${city.agency}. Retrying` : "Connecting"}</span>;
+  if (!asOf) return <span className="status status--old"><i aria-hidden />{failing ? `Can't reach the ${agency}. Retrying` : "Connecting"}</span>;
   const age = Math.max(0, Math.round(now - asOf));
   const ago = age < 90 ? `${age} s` : `${Math.floor(age / 60)} min`;
   return failing || age > 120
     ? <span className="status status--old"><i aria-hidden />Interrupted<span>, last update {ago} ago</span></span>
-    : source === "mixed" ? <span className="status"><i aria-hidden />Buses live, {ago} ago<span>, metro scheduled</span></span>
+    : source === "mixed" ? <span className="status"><i aria-hidden />Buses live, {ago} ago<span>, trains scheduled</span></span>
+    : source === "mixed+" ? <span className="status"><i aria-hidden />Buses and exo live, {ago} ago<span>, others scheduled</span></span>
     : <span className="status"><i aria-hidden />Live, <span>updated </span>{ago} ago</span>;
 }
 
 /** The bar along the bottom, there in every view. */
-export function Dock({ city, source, now, asOf, failing, locate, needle, faceNorth, onHelp, ref }: {
-  city: City;
+export function Dock({ agency, source, now, asOf, failing, locate, needle, faceNorth, onHelp, ref }: {
+  agency: string;
   source: Source;
   now: number;
   asOf: number | undefined;
@@ -67,7 +67,7 @@ export function Dock({ city, source, now, asOf, failing, locate, needle, faceNor
         </svg>
       </button>
       <span className="time"><b>{clock.format(now * 1000)}</b> <span>{date.format(now * 1000)}</span></span>
-      <Status city={city} source={source} now={now} asOf={asOf} failing={failing} />
+      <Status agency={agency} source={source} now={now} asOf={asOf} failing={failing} />
       <button type="button" className="icon compass" onClick={faceNorth} aria-label="Turn the map to face north" title="Face north">
         <svg ref={needle} width="22" height="22" viewBox="0 0 24 24" aria-hidden>
           <path d="M12 2.5 16 12H8z" fill="#ff6a5f" />

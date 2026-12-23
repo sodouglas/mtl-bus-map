@@ -38,7 +38,7 @@ export function signOf(head: string): { number: string | null; way: string | nul
   return { number: number ?? null, way: way ? `${way}bound` : null };
 }
 
-export const headed = (v: Live) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");
+export const headed = (v: { pattern: Pick<Live["pattern"], "head"> }) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");
 
 /** Street stops further from the station than this keep their own name. */
 const BESIDE = 350;
