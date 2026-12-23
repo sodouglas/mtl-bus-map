@@ -6,15 +6,16 @@
  * twice at the same time, and errors back off instead of retrying in a loop.
  */
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import type { AlertRow, Delay, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
+import type { AlertRow, Delay, LiftRow, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
-export type FeedName = "vehicles" | "trips" | "subway" | "alerts";
+export type FeedName = "vehicles" | "trips" | "subway" | "alerts" | "lifts";
 
 export interface Agency {
   name: string;
-  feeds: Partial<Record<FeedName, { url: string; every: number }>>;
+  /** `open` is a public page: it needs no key, and must never be sent one. Several addresses are read as one. */
+  feeds: Partial<Record<FeedName, { url: string | string[]; every: number; open?: boolean }>>;
   headers?: Record<string, string>;
   /** What our ids for its rapid transit start with. Bus and streetcar ids have no prefix. */
   prefix: string;
@@ -39,7 +40,7 @@ export const TTC: Agency = {
   },
   prefix: "S",
   // This feed calls rapid transit "1" to "6". Everywhere else its ids start with S.
-  alerts: (bytes) => decodeAlerts(bytes, (id) => (/^[1-6]$/.test(id) ? `S${id}` : id), (id) => id),
+  alerts: (bytes) => decodeAlerts(bytes, (id) => (/^[1-6]$/.test(id) ? `S${id}` : id), (id) => `S${id}`),
 };
 
 /**
@@ -52,6 +53,8 @@ export const stm = (key: string | undefined): Agency => ({
     vehicles: { url: "https://api.stm.info/pub/od/gtfs-rt/ic/v2/vehiclePositions", every: 30 },
     trips: { url: "https://api.stm.info/pub/od/gtfs-rt/ic/v2/tripUpdates", every: 60 },
     alerts: { url: "https://api.stm.info/pub/od/i3/v2/messages/etatservice", every: 120 },
+    // Not open data: what STM's own metro pages read. Nothing else says which elevators work.
+    lifts: { url: ["1", "2", "4", "5"].map((line) => `https://www.stm.info/en/metrolines/equipmentstatus?noLine=${line}`), every: 300, open: true },
   },
   headers: { apikey: key?.trim() ?? "" },
   prefix: "S",
@@ -103,7 +106,7 @@ export const translink = (key: string | undefined): Agency => {
     },
     prefix: "S",
     daily: 1000,
-    alerts: (bytes, now) => ({ ...decodeAlerts(bytes, line, (id) => id, true), t: now }),
+    alerts: (bytes, now) => ({ ...decodeAlerts(bytes, line, (id) => `S${id}`, true), t: now }),
     missingKey: !key?.trim(),
   };
 };
@@ -231,8 +234,9 @@ function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapsho
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
 const ALERT_KIND: Record<number, AlertRow[0]> = { 1: "closed", 4: "detour", 2: "change", 3: "change", 5: "change", 6: "change", 7: "change", 9: "change", 11: "access" };
+const LIFT = /\b(elevators?|lifts?|ascenseurs?)\b/i;
 /**
- * `line` and `stop` turn the feed's ids into ours. With `whole`, only an alert that names no stop closes a line,
+ * `line` and `stop` turn the feed's ids into ours. `stop` is only used for elevators and escalators, so it can assume a station. With `whole`, only an alert that names no stop closes a line,
  * since a closed line's trains are taken off the map.
  */
 function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string, whole = false): Snapshot<AlertRow> {
@@ -240,14 +244,14 @@ function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id
   const rows: AlertRow[] = [];
   for (const { alert: a } of feed.entity) {
     const effect = ALERT_KIND[a?.effect ?? 0];
-    const kind = whole && effect === "closed" && a?.informedEntity?.some((e) => e.stopId) ? "change" : effect;
     const texts = a?.headerText?.translation ?? [];
     const text = (texts.find((t) => t.language?.startsWith("en")) ?? texts[0])?.text.replace(/^[\s–-]+/, "").trim();
-    if (!a || !kind || !text) continue;
+    if (!a || !effect || !text) continue;
+    const kind = whole && effect === "closed" && a.informedEntity?.some((e) => e.stopId) ? "change" : effect === "access" && LIFT.test(text) ? "lift" : effect;
     const about = a.informedEntity ?? [];
     const routes = [...new Set(about.flatMap((e) => (e.routeId ? [line(e.routeId)] : [])))];
     // A closed line lists every stop it misses, which nobody needs. Lifts only have stops.
-    const stops = kind === "access" ? [...new Set(about.flatMap((e) => (e.stopId ? [stop(e.stopId)] : [])))] : [];
+    const stops = kind === "access" || kind === "lift" ? [...new Set(about.flatMap((e) => (e.stopId ? [stop(e.stopId)] : [])))] : [];
     if (!routes.length && !stops.length) continue;
     const periods = a.activePeriod?.length ? a.activePeriod : [{}];
     for (const p of periods) rows.push([kind, text, routes, stops, Number(p.start ?? 0), Number(p.end ?? 0)]);
@@ -291,6 +295,24 @@ function decodeStatus(bytes: Uint8Array, now: number): Snapshot<AlertRow> {
   return { t: now, rows };
 }
 
+/**
+ * STM's elevators, from the fragment its metro pages load: one block per station, with an elevator picture only where
+ * there is one. Anything but its "in service" picture is passed on in STM's words, since no list of them is published.
+ */
+function decodeLifts(bytes: Uint8Array, now: number): Snapshot<LiftRow> {
+  const rows: LiftRow[] = [];
+  for (const block of new TextDecoder().decode(bytes).split(/(?=id="equipment-status-)/).slice(1)) {
+    const [, line, station] = /^id="equipment-status-(\d+)-(\d+)"/.exec(block) ?? [];
+    const pictures = (block.match(/<img[^>]*>/g) ?? []).filter((img) => img.includes("/img/elevator"));
+    if (!station || !pictures.length) continue;
+    const broken = pictures.find((img) => !/\/elevator_service_in\.svg/.test(img));
+    rows.push([`S${line}`, station, broken ? plain(/alt="([^"]*)"/.exec(broken)?.[1] ?? "") || "Elevator out of service" : ""]);
+  }
+  // Every line but one has elevators, so none at all means that the page has changed.
+  if (!rows.length) throw new Error("unexpected elevator status");
+  return { t: now, rows };
+}
+
 /** The agency can't be asked at all, as opposed to not answering right now. */
 class NoKey extends Error {}
 
@@ -299,6 +321,7 @@ export class Poller {
   private trips = idle<TripRow>();
   private subway = idle<TripRow>();
   private alerts = idle<AlertRow>();
+  private lifts = idle<LiftRow>();
   /** Upstream requests made, for checking we stay polite. */
   calls = 0;
   private readonly get: typeof fetch;
@@ -318,7 +341,7 @@ export class Poller {
 
   private async read<T>(name: FeedName, state: FeedState<T>, decode: (b: Uint8Array, now: number) => Snapshot<T>): Promise<Snapshot<T>> {
     const { name: agency, feeds, missingKey } = this.agency;
-    if (missingKey) throw new NoKey(`${agency} needs a key`);
+    if (missingKey && !feeds[name]?.open) throw new NoKey(`${agency} needs a key`);
     if (!state.pending && this.now() >= state.nextAt) {
       state.pending = this.refresh(name, state, decode).finally(() => {
         state.pending = null;
@@ -341,15 +364,19 @@ export class Poller {
     }
     // Alerts are few enough to keep their pace.
     const every = feed.every * (name === "alerts" ? 1 : ((await this.allowance?.stretch(this.now())) ?? 1));
-    this.calls++;
+    const urls = [url].flat();
+    this.calls += urls.length;
     let stage = "no reply";
     try {
-      const res = await this.get(url, { headers: this.agency.headers, signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) {
-        stage = `HTTP ${res.status}`;
-        throw new Error(stage);
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const parts = await Promise.all(urls.map(async (u) => {
+        const res = await this.get(u, { headers: feed.open ? undefined : this.agency.headers, signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) {
+          stage = `HTTP ${res.status}`;
+          throw new Error(stage);
+        }
+        return new Uint8Array(await res.arrayBuffer());
+      }));
+      const bytes = parts.length === 1 ? parts[0] : new Uint8Array(await new Blob(parts).arrayBuffer());
       stage = "unreadable reply";
       const fresh = decode(bytes, Math.floor(this.now()));
       state.failures = 0;
@@ -379,8 +406,8 @@ export class Poller {
       ? this.read("subway", this.subway, (b) => decodeTrips(b, this.agency.prefix, this.agency.delays))
       : this.read("trips", this.trips, (b) => decodeTrips(b, ""));
 
-  /** Handles /vehicles, /subway, /alerts and /route/:id. Returns null for unknown paths. */
-  async handle(path: string): Promise<Snapshot<VehicleRow | TripRow | AlertRow> | null> {
+  /** Handles /vehicles, /subway, /alerts, /lifts and /route/:id. Returns null for unknown paths. */
+  async handle(path: string): Promise<Snapshot<VehicleRow | TripRow | AlertRow | LiftRow> | null> {
     if (path === "/vehicles") return this.readVehicles();
     if (path === "/subway") return this.readTrips(this.agency.prefix);
     if (path === "/alerts") {
@@ -388,6 +415,7 @@ export class Poller {
       const now = this.now();
       return { t, rows: rows.filter(([, , , , start, end]) => start <= now && (!end || end > now)) };
     }
+    if (path === "/lifts" && this.agency.feeds.lifts) return this.read("lifts", this.lifts, decodeLifts);
     const route = /^\/route\/([A-Za-z0-9]{1,8})$/.exec(path)?.[1];
     if (route) {
       const { t, rows } = await this.readTrips(route);

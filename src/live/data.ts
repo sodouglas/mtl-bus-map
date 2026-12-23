@@ -10,7 +10,8 @@ import type { Place } from "./stations";
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/ttc\/?$/, "");
 const FILES = `${import.meta.env.BASE_URL}live`;
 
-const isAlerts = (path: string) => path.endsWith("/alerts");
+/** Extras: the map is live without them, and they change slowly. */
+const isAlerts = (path: string) => path.endsWith("/alerts") || path.endsWith("/lifts");
 const ownerOf = (path: string) => path.split("/")[1] as AgencyId;
 
 const cache = new Map<string, Promise<unknown>>();
