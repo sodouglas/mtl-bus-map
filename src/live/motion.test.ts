@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pattern, RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
-import { along, basisOf, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
+import { along, apart, basisOf, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lagLeft, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
 
 // A street running due east for 3 km, then the same street back west.
 const LAT = 43.65;
@@ -22,6 +22,19 @@ test("along finds a point and heading", () => {
 test("snap uses the window to pick the right pass of an out-and-back route", () => {
   assert.ok(Math.abs(snap(loop, east(1000), LAT, 0, 3000).d - 1000) < 1);
   assert.ok(Math.abs(snap(loop, east(1000), LAT, 3000, 6000).d - 5000) < 1);
+});
+
+test("apart says how far a drawn spot is from where a vehicle should be, on the right pass", () => {
+  assert.equal(Math.round(apart(loop, east(1000), LAT, 1300)!), -300);
+  assert.equal(Math.round(apart(loop, east(1000), LAT, 4800)!), 200);
+  assert.equal(apart(loop, east(1000), LAT + 0.01, 1000), null);
+});
+
+test("a vehicle drawn behind catches up quickly, one drawn ahead never backs up faster than a walk", () => {
+  assert.equal(lagLeft(-300, 0), -300);
+  assert.ok(lagLeft(-300, 30) > -10);
+  assert.equal(lagLeft(600, 10), 580);
+  assert.equal(lagLeft(600, 400), 0);
 });
 
 test("a GPS fix and the next prediction are interpolated", () => {

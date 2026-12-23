@@ -77,6 +77,23 @@ export interface Fix {
   seq: number;
 }
 
+/**
+ * How far behind (below 0) or ahead of `d` along a shape a spot on the map is. Null when it isn't near this part of the line.
+ * Looks both ways only so far, because loops and out-and-back routes pass the same corner twice.
+ */
+export function apart(shape: ShapePoint[], lon: number, lat: number, d: number): number | null {
+  const at = snap(shape, lon, lat, Math.max(0, d - 2000), d + 2000);
+  return at.off <= MAX_OFF_ROUTE ? at.d - d : null;
+}
+
+const CATCH_UP = 8;
+
+/**
+ * What is left, after some seconds, of the metres a vehicle was drawn from where it should be. One that is behind catches up
+ * quickly. One that is ahead lets its place come to it, at a walk, because vehicles don't drive backwards.
+ */
+export const lagLeft = (lag: number, seconds: number): number => (lag < 0 ? lag * Math.exp(-seconds / CATCH_UP) : Math.max(0, lag - 2 * seconds));
+
 /** A trip's expected path through time: [unix time, metres along the shape]. */
 export type Knots = [number, number][];
 
