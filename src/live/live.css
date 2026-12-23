@@ -81,8 +81,8 @@ svg { flex: none; }
 /* Name and city: the panel's first row */
 .top { grid-area: 1 / 1; display: flex; align-items: center; gap: 6px; height: 49px; padding: 0 8px 0 12px; border-radius: 8px 8px 0 0; }
 .brand { display: flex; align-items: center; gap: 8px; color: inherit; font-size: 15px; font-weight: var(--strong); letter-spacing: -0.02em; text-decoration: none; }
-.cities, .tabs { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.cities button, .tabs button { flex: 1; min-width: 0; min-height: var(--control); padding: 3px 10px; color: var(--dim); font-size: 13px; font-weight: var(--medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.tabs button { flex: 1; min-width: 0; min-height: var(--control); padding: 3px 10px; color: var(--dim); font-size: 13px; font-weight: var(--medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .theme { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 6px; color: var(--dim); }
 .theme:hover { background: var(--raised); color: var(--ink); }
 .looks { position: relative; }
@@ -92,12 +92,23 @@ svg { flex: none; }
 .looks-note b { font-weight: 500; }
 .looks-note span { display: block; color: var(--dim); }
 .falling { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.cities { margin-left: auto; }
-.cities button { flex: none; padding-inline: 6px; min-height: calc(var(--control) - 6px); }
-:is(.cities, .tabs) button + button { border-left: 1px solid var(--line); }
-:is(.cities, .tabs) button:hover { color: var(--ink); }
-:is(.cities, .tabs) [aria-pressed="true"] { background: var(--raised); color: var(--ink); }
-:is(.cities, .tabs) button:focus-visible { outline-offset: -2px; }
+.tabs button + button { border-left: 1px solid var(--line); }
+.tabs button:hover { color: var(--ink); }
+.tabs [aria-pressed="true"] { background: var(--raised); color: var(--ink); }
+.tabs button:focus-visible { outline-offset: -2px; }
+/* "Routely / Toronto": the city is the second half of the name, and opens the list of cities. */
+.city { display: flex; align-items: center; margin-right: auto; }
+.city::before { content: ""; width: 1px; height: 18px; margin: 0 5px 0 6px; background: var(--edge); rotate: 18deg; }
+.city-name { position: relative; display: flex; align-items: center; gap: 4px; min-height: var(--control); padding: 0 6px 0 8px; border-radius: 6px; font-size: 15px; font-weight: var(--medium); letter-spacing: -0.02em; }
+.city-name:hover, .city-name[aria-expanded="true"] { background: var(--raised); }
+.city-name .chevron { rotate: 0deg; }
+.city-name[aria-expanded="true"] .chevron { rotate: 180deg; }
+.city-away { position: fixed; inset: 0; }
+/* As wide as the bar, and over what is below it. */
+.top:has(.city-list) { z-index: 4; }
+.city-list { position: absolute; top: calc(100% + 4px); left: -1px; right: -1px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--solid); list-style: none; animation: appear 0.14s ease-out; }
+.city-list li + li { border-top: 1px solid var(--line); }
+.city-list .row { width: 100%; min-height: 52px; margin: 0; font-size: 15px; }
 
 /* Panel. Rows and their lines run edge to edge, so they step out of its padding. */
 .panel { grid-area: 2 / 1; align-self: start; max-height: 100%; overflow-y: auto; padding: 12px; border-top: 0; border-radius: 0 0 8px 8px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
@@ -384,7 +395,6 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .time, .status { line-height: 52px; }
 }
 @media (max-width: 767px) {
-  .cities button { padding-inline: 10px; }
   .live { display: flex; flex-direction: column; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 8px 0; }
   .top { align-self: stretch; margin-bottom: auto; padding: 0 3px 0 11px; border-radius: 8px; }
   /* As wide as the top bar. The status takes the room the buttons leave. */
@@ -413,8 +423,6 @@ input::placeholder { color: var(--dim); opacity: 1; }
 }
 /* Narrow phones: keep the whole bar on screen. */
 @media (max-width: 385px) {
-  /* The logo alone, so that every city fits. */
-  .brand { gap: 0; font-size: 0; }
   .near svg { display: none; }
   .dock { gap: 4px; padding: 4px; }
   .near { padding: 0 10px; }
@@ -423,6 +431,6 @@ input::placeholder { color: var(--dim); opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bar, .fold svg, .chevron { transition: none; }
-  .page, .card, [aria-busy="true"] svg { animation: none; }
+  .page, .card, .city-list, [aria-busy="true"] svg { animation: none; }
   .falling { display: none; }
 }
