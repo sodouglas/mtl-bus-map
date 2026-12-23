@@ -1,5 +1,5 @@
 /**
- * Builds the static half of the live page from TTC's and STM's published schedules.
+ * Builds the static half of the live page from the agencies' published schedules.
  *
  * TTC: surface routes MUST come from "Surface Routes and Schedules for BusTime": its
  * trip IDs are the ones the live feed uses. The general TTC schedule (used by
@@ -10,9 +10,12 @@
  * each trip runs and the page works out what should be moving now. Buses are live, and
  * their feed uses this schedule's trip IDs.
  *
- * Usage: npm run process-live [-- ttc|stm] [--fresh]
+ * REM: like the metro, only a timetable. exo trains: live with a key, and from the timetable
+ * without one, so its files say which days each trip runs too.
  *
- * Output (public/live/<ttc|stm>/, gitignored):
+ * Usage: npm run process-live [-- ttc|stm|rem|exo] [--fresh]
+ *
+ * Output (public/live/<agency>/, gitignored):
  *   network.json      routes + one simplified line per direction, for the city view
  *   stops.json        every stop with the routes that serve it
  *   routes/<id>.json  shapes, stop patterns and trip times for one route
@@ -35,9 +38,13 @@ interface Source {
   keep: (id: string, type: string) => boolean;
   /** Include the calendar, for routes with no live feed. */
   calendar?: boolean;
+  /** Keep every platform's own id, because the live feeds use them. */
+  platforms?: boolean;
   /** The schedule doesn't say how far along the line each stop is. */
   measure?: boolean;
   tidy?: (name: string) => string;
+  /** What riders call a line, when it isn't the short name in the file. */
+  short?: (given: string, long: string) => string;
 }
 
 const TTC: Source[] = [
@@ -53,6 +60,9 @@ const TTC: Source[] = [
     // Prefixed because the surface file also has routes "1" and "2" (shuttle buses).
     prefix: "S",
     keep: (id) => ["1", "2", "4", "5", "6"].includes(id),
+    // Lines 5 and 6 run from their timetables. The others have a live feed.
+    calendar: true,
+    platforms: true,
   },
 ];
 
@@ -73,6 +83,35 @@ const STM: Source[] = [
     prefix: "",
     keep: (_id, type) => type === "3",
     measure: true,
+  },
+];
+
+const REM: Source[] = [
+  {
+    file: "rem.zip",
+    url: "https://gtfs.gpmmom.ca/gtfs/gtfs.zip",
+    prefix: "R",
+    keep: () => true,
+    calendar: true,
+    // "Station McGill - Quai 1" → "McGill", which joins the metro's station. "A4 - Deux-Montagnes / A1 - Brossard" → "Deux-Montagnes / Brossard".
+    tidy: (name) => name.replace(/^Station /i, "").replace(/( -)? Quai \d+$/i, "").replace(/\bA\d - /g, "").replace("Du-Ruisseau", "Du Ruisseau"),
+    // Every line ends at Brossard (A1), so its other end tells them apart: A4, A3, or A1 for the one that turns back at Bois-Franc.
+    short: (given) => given.split("-")[0],
+  },
+];
+
+const EXO: Source[] = [
+  {
+    file: "exo-trains.zip",
+    url: "https://exo.quebec/uploads/ressources-telechargeables/a-propos/donnees-ouvertes/trains/google_transit.zip",
+    prefix: "X",
+    keep: (_id, type) => type === "2",
+    calendar: true,
+    platforms: true,
+    // "Gare Vendôme" → "Vendôme", which joins the metro's station. "11 - Vaudreuil/Hudson" → "Vaudreuil/Hudson".
+    tidy: (name) => name.replace(/^Gare (?!Centrale)/i, "").replace(/^\d+ - /, ""),
+    // The file says VH. Signs and maps say 11.
+    short: (given, long) => /^(\d+) - /.exec(long)?.[1] ?? given,
   },
 ];
 
@@ -162,7 +201,10 @@ async function download(url: string, file: string): Promise<JSZip> {
   if (!existsSync(path) || (process.argv.includes("--fresh") && !fresh.has(file))) {
     fresh.add(file);
     console.log(`  downloading ${file}`);
-    writeFileSync(path, await fetchFile(url));
+    const zip = await fetchFile(url);
+    // exo's old addresses answer with a web page, not an error, since the files moved.
+    if (zip.toString("latin1", 0, 2) !== "PK") throw new Unreachable(`${url}: not a zip file`);
+    writeFileSync(path, zip);
   }
   return JSZip.loadAsync(readFileSync(path));
 }
@@ -224,7 +266,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
       const type = g("route_type");
       if (!src.keep(id, type)) return;
       const mode: Mode = src.prefix ? "subway" : type === "0" ? "streetcar" : "bus";
-      routes.set(id, { id: src.prefix + id, short: g("route_short_name"), name: tidy(g("route_long_name")), mode, color: `#${g("route_color") || "da251d"}`, lines: [] });
+      routes.set(id, { id: src.prefix + id, short: src.short?.(g("route_short_name"), g("route_long_name")) ?? g("route_short_name"), name: tidy(g("route_long_name")), mode, color: `#${g("route_color") || "da251d"}`, lines: [] });
     });
 
     const services: Service[] = [];
@@ -354,7 +396,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
         calls = [];
       }
       if (!trips.has(id)) return;
-      if (src.calendar && !station.has(g("stop_id"))) {
+      if (src.calendar && !src.platforms && !station.has(g("stop_id"))) {
         const { name } = stops.get(g("stop_id"))!;
         if (!sameName.has(name)) sameName.set(name, g("stop_id"));
         station.set(g("stop_id"), sameName.get(name)!);
@@ -414,8 +456,20 @@ async function reuse(folder: string): Promise<void> {
   console.warn(`Reused the published ${folder} schedule from ${network.generated}`);
 }
 
+/** The map works without these, so having no schedule at all must not stop a deploy. */
+const EXTRA = ["rem", "exo"];
+
+function leaveOut(folder: string): void {
+  const outDir = join(root, "public/live", folder);
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "network.json"), JSON.stringify({ generated: new Date().toISOString(), routes: [] } satisfies NetworkFile));
+  writeFileSync(join(outDir, "stops.json"), "[]");
+  console.warn(`Left ${folder} out: no schedule to download or reuse`);
+}
+
 const only = process.argv.slice(2).find((a) => !a.startsWith("-"));
-for (const [folder, sources] of [["ttc", TTC], ["stm", STM]] as const) {
+for (const [folder, sources] of [["ttc", TTC], ["stm", STM], ["rem", REM], ["exo", EXO]] as const) {
   if (only && only !== folder) continue;
   try {
     await build(folder, sources);
@@ -423,6 +477,12 @@ for (const [folder, sources] of [["ttc", TTC], ["stm", STM]] as const) {
     // Anything else is a bug or a changed format, and should stop the build.
     if (!(e instanceof Unreachable)) throw e;
     console.warn(e.message);
-    await reuse(folder);
+    try {
+      await reuse(folder);
+    } catch (e) {
+      if (!(e instanceof Unreachable) || !EXTRA.includes(folder)) throw e;
+      console.warn(e.message);
+      leaveOut(folder);
+    }
   }
 }

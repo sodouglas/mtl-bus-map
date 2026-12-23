@@ -60,8 +60,10 @@ export interface RouteFile {
 export type VehicleRow = [string, string, string, number, number, number, number, number, number?];
 /** [stop sequence, predicted unix time] */
 export type Prediction = [number, number];
-/** [trip id, route id, vehicle id, predictions] */
-export type TripRow = [string, string, string, Prediction[]];
+/** [stop sequence or 0, stop id or "", seconds late], for an agency that says how late a train is instead of when it arrives. */
+export type Delay = [number, string, number];
+/** [trip id, route id, vehicle id, predictions, delays]. With neither predictions nor delays, the trip is cancelled. */
+export type TripRow = [string, string, string, Prediction[], Delay[]?];
 
 /**
  * [kind, text, route ids, stop ids, start, end]. "closed", "delay" and "detour" are happening
@@ -73,4 +75,6 @@ export type AlertRow = ["closed" | "delay" | "detour" | "change" | "access", str
 export interface Snapshot<T> {
   t: number;
   rows: T[];
+  /** How many entries the agency sent and what one looks like, when we could use none. For finding out why a feed looks empty. */
+  unused?: string;
 }

@@ -6,7 +6,7 @@
  * twice at the same time, and errors back off instead of retrying in a loop.
  */
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import type { AlertRow, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
+import type { AlertRow, Delay, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -16,6 +16,12 @@ export interface Agency {
   name: string;
   feeds: Partial<Record<FeedName, { url: string; every: number }>>;
   headers?: Record<string, string>;
+  /** What our ids for its rapid transit start with. Bus and streetcar ids have no prefix. */
+  prefix: string;
+  /** Every vehicle it reports is rapid transit. */
+  onlyTrains?: boolean;
+  /** It says how late a train is, not when it arrives, so its cancellations matter too: the timetable fills in the rest. */
+  delays?: boolean;
   alerts: (bytes: Uint8Array, now: number) => Snapshot<AlertRow>;
   /** Set when it needs a key that this server doesn't have. */
   missingKey?: boolean;
@@ -29,7 +35,9 @@ export const TTC: Agency = {
     subway: { url: "https://gtfsrt.ttc.ca/trips/subway?format=binary", every: 30 },
     alerts: { url: "https://gtfsrt.ttc.ca/alerts/all?format=binary", every: 60 },
   },
-  alerts: decodeAlerts,
+  prefix: "S",
+  // This feed calls rapid transit "1" to "6". Everywhere else its ids start with S.
+  alerts: (bytes) => decodeAlerts(bytes, (id) => (/^[1-6]$/.test(id) ? `S${id}` : id), (id) => id),
 };
 
 /**
@@ -44,9 +52,38 @@ export const stm = (key: string | undefined): Agency => ({
     alerts: { url: "https://api.stm.info/pub/od/i3/v2/messages/etatservice", every: 120 },
   },
   headers: { apikey: key?.trim() ?? "" },
+  prefix: "S",
   alerts: decodeStatus,
   missingKey: !key?.trim(),
 });
+
+/** The REM publishes a timetable and service alerts, but no positions or predictions. */
+export const REM: Agency = {
+  name: "REM",
+  feeds: { alerts: { url: "https://storage.googleapis.com/transit-terminal-alerts-bucket-production/rem_montreal.pb", every: 120 } },
+  prefix: "R",
+  // Dated by when we asked: the file may only be rewritten when an alert changes.
+  alerts: (bytes, now) => ({ ...decodeAlerts(bytes, (id) => `R${id}`, (id) => `R${id}`), t: now }),
+};
+
+/** Commuter trains. exo doesn't say how often a key may ask, so this stays as gentle as for STM. */
+export const exo = (key: string | undefined): Agency => {
+  const url = (feed: string) => `https://exo.chrono-saeiv.com/api/opendata/v1/TRAINS/${feed}`;
+  return {
+    name: "exo",
+    feeds: {
+      vehicles: { url: url("vehicleposition"), every: 30 },
+      subway: { url: url("tripupdate"), every: 60 },
+      alerts: { url: url("alert"), every: 120 },
+    },
+    headers: { "Ocp-Apim-Subscription-Key": key?.trim() ?? "" },
+    prefix: "X",
+    onlyTrains: true,
+    delays: true,
+    alerts: (bytes) => decodeAlerts(bytes, (id) => `X${id}`, (id) => `X${id}`),
+    missingKey: !key?.trim(),
+  };
+};
 
 const MIN_SPACING = 20;
 const MAX_BACKOFF = 600;
@@ -67,14 +104,14 @@ interface FeedState<T> {
 
 const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, empties: 0, why: "", pending: null });
 
-function decodeVehicles(bytes: Uint8Array): Snapshot<VehicleRow> {
+function decodeVehicles(bytes: Uint8Array, prefix: string): Snapshot<VehicleRow> {
   const feed = FeedMessage.decode(bytes);
   const rows: VehicleRow[] = [];
   for (const { vehicle: v } of feed.entity) {
     // Vehicles without a trip are deadheading or parked: not something to wait for.
     if (!v?.position || !v.trip?.tripId || !v.trip.routeId) continue;
     const row: VehicleRow = [
-      v.vehicle?.id ?? "", v.trip.routeId, v.trip.tripId,
+      v.vehicle?.id ?? "", prefix + v.trip.routeId, v.trip.tripId,
       +v.position.longitude.toFixed(6), +v.position.latitude.toFixed(6),
       v.position.bearing ?? 0, Number(v.timestamp ?? feed.header.timestamp), v.currentStopSequence ?? 0,
     ];
@@ -85,30 +122,40 @@ function decodeVehicles(bytes: Uint8Array): Snapshot<VehicleRow> {
   return { t: Number(feed.header.timestamp), rows };
 }
 
-function decodeTrips(bytes: Uint8Array, prefix: string): Snapshot<TripRow> {
+/** Decoded messages answer 0 for a delay that was never sent. */
+const delayOf = (e: object | null | undefined) => (e && Object.hasOwn(e, "delay") ? Number((e as { delay: number }).delay) : null);
+
+function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapshot<TripRow> {
   const feed = FeedMessage.decode(bytes);
   const { SKIPPED, NO_DATA } = GtfsRealtimeBindings.transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship;
   const { CANCELED } = GtfsRealtimeBindings.transit_realtime.TripDescriptor.ScheduleRelationship;
   const rows: TripRow[] = [];
   for (const { tripUpdate: u } of feed.entity) {
-    if (!u?.trip.tripId || !u.trip.routeId || u.trip.scheduleRelationship === CANCELED) continue;
-    const calls: Prediction[] = [];
-    for (const s of u.stopTimeUpdate ?? []) {
-      const time = Number(s.arrival?.time ?? s.departure?.time ?? 0);
-      if (!time || s.stopSequence == null || s.scheduleRelationship === SKIPPED || s.scheduleRelationship === NO_DATA) continue;
-      calls.push([s.stopSequence, time]);
+    if (!u?.trip.tripId || !u.trip.routeId) continue;
+    if (u.trip.scheduleRelationship === CANCELED) {
+      if (delays) rows.push([u.trip.tripId, prefix + u.trip.routeId, "", []]);
+      continue;
     }
+    const calls: Prediction[] = [];
+    const late: Delay[] = [];
+    for (const s of u.stopTimeUpdate ?? []) {
+      if (s.scheduleRelationship === SKIPPED || s.scheduleRelationship === NO_DATA) continue;
+      const time = Number(s.arrival?.time ?? s.departure?.time ?? 0);
+      if (time && s.stopSequence != null) calls.push([s.stopSequence, time]);
+      const delay = delayOf(s.departure) ?? delayOf(s.arrival);
+      if (delay !== null) late.push([s.stopSequence ?? 0, s.stopId ? prefix + s.stopId : "", delay]);
+    }
+    if (!late.length && delayOf(u) !== null) late.push([0, "", delayOf(u)!]);
+    if (delays && !calls.length && late.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", [], late]);
     if (calls.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", calls]);
   }
-  return { t: Number(feed.header.timestamp), rows };
+  return { t: Number(feed.header.timestamp), rows, ...(!rows.length && feed.entity.length && { unused: `${feed.entity.length}, such as ${JSON.stringify(feed.entity[0]).slice(0, 600)}` }) };
 }
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
 const ALERT_KIND: Record<number, AlertRow[0]> = { 1: "closed", 4: "detour", 2: "change", 3: "change", 5: "change", 6: "change", 7: "change", 9: "change", 11: "access" };
-/** This feed calls rapid transit "1" to "6". Everywhere else its ids start with S. */
-const lineId = (id: string) => (/^[1-6]$/.test(id) ? `S${id}` : id);
-
-function decodeAlerts(bytes: Uint8Array): Snapshot<AlertRow> {
+/** `line` and `stop` turn the feed's ids into ours. */
+function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string): Snapshot<AlertRow> {
   const feed = FeedMessage.decode(bytes);
   const rows: AlertRow[] = [];
   for (const { alert: a } of feed.entity) {
@@ -117,9 +164,9 @@ function decodeAlerts(bytes: Uint8Array): Snapshot<AlertRow> {
     const text = (texts.find((t) => t.language?.startsWith("en")) ?? texts[0])?.text.replace(/^[\s–-]+/, "").trim();
     if (!a || !kind || !text) continue;
     const about = a.informedEntity ?? [];
-    const routes = [...new Set(about.flatMap((e) => (e.routeId ? [lineId(e.routeId)] : [])))];
+    const routes = [...new Set(about.flatMap((e) => (e.routeId ? [line(e.routeId)] : [])))];
     // A closed line lists every stop it misses, which nobody needs. Lifts only have stops.
-    const stops = kind === "access" ? [...new Set(about.flatMap((e) => e.stopId || []))] : [];
+    const stops = kind === "access" ? [...new Set(about.flatMap((e) => (e.stopId ? [stop(e.stopId)] : [])))] : [];
     if (!routes.length && !stops.length) continue;
     const periods = a.activePeriod?.length ? a.activePeriod : [{}];
     for (const p of periods) rows.push([kind, text, routes, stops, Number(p.start ?? 0), Number(p.end ?? 0)]);
@@ -234,16 +281,16 @@ export class Poller {
     }
   }
 
-  private readVehicles = () => this.read("vehicles", this.vehicles, decodeVehicles);
+  private readVehicles = () => this.read("vehicles", this.vehicles, (b) => decodeVehicles(b, this.agency.onlyTrains ? this.agency.prefix : ""));
   private readTrips = (route: string) =>
-    route.startsWith("S")
-      ? this.read("subway", this.subway, (b) => decodeTrips(b, "S"))
+    route.startsWith(this.agency.prefix)
+      ? this.read("subway", this.subway, (b) => decodeTrips(b, this.agency.prefix, this.agency.delays))
       : this.read("trips", this.trips, (b) => decodeTrips(b, ""));
 
   /** Handles /vehicles, /subway, /alerts and /route/:id. Returns null for unknown paths. */
   async handle(path: string): Promise<Snapshot<VehicleRow | TripRow | AlertRow> | null> {
     if (path === "/vehicles") return this.readVehicles();
-    if (path === "/subway") return this.readTrips("S");
+    if (path === "/subway") return this.readTrips(this.agency.prefix);
     if (path === "/alerts") {
       const { t, rows } = await this.read("alerts", this.alerts, this.agency.alerts);
       const now = this.now();
@@ -256,6 +303,20 @@ export class Poller {
     }
     return null;
   }
+}
+
+/** Every agency the API serves, by its path. */
+export const AGENCIES = {
+  ttc: () => TTC,
+  stm: (keys: Keys) => stm(keys.STM_API_KEY),
+  rem: () => REM,
+  exo: (keys: Keys) => exo(keys.EXO_API_KEY),
+};
+
+/** Secrets on the Worker, or environment variables in dev. Without one, that agency has no live data. */
+export interface Keys {
+  STM_API_KEY?: string;
+  EXO_API_KEY?: string;
 }
 
 /** Turns a request path into a JSON response; used by the Worker and the dev server. */

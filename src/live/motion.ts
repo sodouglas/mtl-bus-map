@@ -70,7 +70,7 @@ export interface Fix {
 export type Knots = [number, number][];
 
 /** GPS further than this from the route (detour, bad fix) is not used for position. */
-const MAX_OFF_ROUTE = 150;
+export const MAX_OFF_ROUTE = 150;
 
 export function buildKnots(pattern: Pattern, profile: number[], shape: ShapePoint[], calls: Prediction[], fix: Fix | null): Knots {
   const at = new Map(pattern.seqs.map((s, i) => [s, i]));
@@ -153,6 +153,14 @@ export interface Live {
   late: number;
   /** From the timetable, not a live feed: never present it as live. */
   scheduled?: boolean;
+}
+
+/** A GPS report older than this, in seconds, no longer counts as live. The bottom bar calls the feed interrupted at the same age. */
+export const STALE_AFTER = 120;
+
+/** Whether its position comes from a recent GPS report, not from predictions or the timetable. */
+export function hasFreshGps(v: Pick<Live, "gpsAt">, now: number): boolean {
+  return v.gpsAt !== null && now - v.gpsAt <= STALE_AFTER;
 }
 
 const FINISHED_AFTER = 120;

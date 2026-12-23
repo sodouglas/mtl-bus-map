@@ -3,7 +3,8 @@ import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Mode, ShapePoint } from "../../shared/liveTypes";
-import { ink, NUMBERS } from "./badges";
+import { ink } from "./badges";
+import type { City } from "./cities";
 import { pieceGeometry, type Piece } from "./models";
 import type { Sky } from "./sky";
 
@@ -135,6 +136,7 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly paint = paintMaterial();
   private readonly glow: THREE.InstancedMesh;
   private readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly numbers: City["numbers"];
   private readonly atlas = document.createElement("canvas");
   private readonly cells = new Map<string, number>();
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
@@ -155,7 +157,8 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly tint = new THREE.Color();
   private readonly spot = new THREE.Vector4();
 
-  constructor([lon0, lat0]: [number, number]) {
+  constructor([lon0, lat0]: [number, number], numbers: City["numbers"]) {
+    this.numbers = numbers;
     const unit = 1 / (EARTH * Math.cos((lat0 * Math.PI) / 180));
     const ox = mercX(lon0);
     const oy = mercY(lat0);
@@ -439,9 +442,12 @@ export class VehicleLayer implements CustomLayerInterface {
     // On a pointed badge the outline runs around the point instead.
     if (pointer || heading === undefined) c.stroke();
     c.fillStyle = night ? color : ink(color);
-    c.font = round ? '700 36px "Geist Variable", system-ui, sans-serif' : `700 35px ${NUMBERS}`;
+    c.font = round ? `700 36px ${this.numbers.line}` : `700 35px ${this.numbers.route}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
+    // Three wide digits would touch the plate's edges.
+    const wide = c.measureText(text).width / (CELL - 10);
+    if (!round && wide > 1) c.font = `700 ${35 / wide}px ${this.numbers.route}`;
     if (!pointer) c.fillText(text, x, y + 2);
     this.cells.set(key, i);
     (this.points.material.uniforms.atlas.value as THREE.Texture).needsUpdate = true;

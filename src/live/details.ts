@@ -1,5 +1,5 @@
 /** What the page can say about one train, streetcar or bus. Pure, so it can be tested. */
-import type { City } from "./cities";
+import { trainOf, type City } from "./cities";
 import { distanceAt, findGaps, type Live } from "./motion";
 
 export interface Neighbour {
@@ -45,6 +45,6 @@ export function detailsOf(v: Live, sameWay: Live[], now: number): Details {
 
 /** Cars and metres, for rapid transit. Other vehicles vary too much within a route to say. */
 export function trainSize(city: City, route: string): { cars: number; metres: number } {
-  const [cars, length] = city.trainOn?.[route] ?? city.train;
+  const [cars, length] = trainOf(city, route);
   return { cars, metres: Math.round(cars * length) };
 }

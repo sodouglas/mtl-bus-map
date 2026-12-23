@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
-import { Poller, TTC, respond, stm, type Agency } from "./poller.ts";
+import { Poller, REM, TTC, exo, respond, stm, type Agency } from "./poller.ts";
 
 const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
 
@@ -158,6 +158,42 @@ test("without its key, STM is never called and the page is told so", async () =>
   assert.equal(poller.calls, 0);
 });
 
+test("exo's trains get ids of their own, and its key never goes in the address", async () => {
+  const asked: [string, RequestInit][] = [];
+  const message = (now: number) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: "2.0", timestamp: now },
+    entity: [
+      { id: "1", vehicle: { trip: { tripId: "t1", routeId: "1" }, vehicle: { id: "61" }, position: { latitude: 45.4, longitude: -73.9 }, timestamp: now } },
+      { id: "2", tripUpdate: { trip: { tripId: "t1", routeId: "1" }, stopTimeUpdate: [{ stopSequence: 3, arrival: { time: now + 60 } }] } },
+      { id: "3", alert: { effect: 1, informedEntity: [{ routeId: "1" }], headerText: { translation: [{ text: "Aucun service", language: "fr" }] } } },
+    ],
+  })).finish());
+  const poller = new Poller(exo(" k1 "), (async (url: string, init: RequestInit) => (asked.push([url, init]), new Response(message(1_000_000)))) as unknown as typeof fetch, () => 1_000_000);
+  const first = async (path: string) => JSON.parse((await respond(poller, path)).body).rows[0];
+  assert.deepEqual((await first("/vehicles")).slice(0, 3), ["61", "X1", "t1"]);
+  assert.deepEqual((await first("/subway")).slice(0, 2), ["t1", "X1"]);
+  assert.deepEqual((await first("/alerts")).slice(0, 3), ["closed", "Aucun service", ["X1"]]);
+  assert.equal(asked.length, 3);
+  for (const [url, { headers }] of asked) {
+    assert.ok(!url.includes("k1"));
+    assert.equal((headers as Record<string, string>)["Ocp-Apim-Subscription-Key"], "k1");
+  }
+});
+
+test("without its key, exo is never called", async () => {
+  const { poller } = setup(() => new Response("no"), exo(undefined));
+  assert.equal((await respond(poller, "/subway")).status, 501);
+  assert.equal(poller.calls, 0);
+});
+
+test("the REM's alerts hold even when its file is old", async () => {
+  const { poller } = setup(() => new Response(new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: "2.0", timestamp: 1 },
+    entity: [{ id: "1", alert: { effect: 1, informedEntity: [{ routeId: "A" }], headerText: { translation: [{ text: "No service", language: "en" }] } } }],
+  })).finish())), REM);
+  assert.deepEqual(JSON.parse((await respond(poller, "/alerts")).body).rows[0].slice(0, 3), ["closed", "No service", ["RA"]]);
+});
+
 test("STM stays well inside its daily limit", async () => {
   const { clock, poller } = setup((now) => new Response(feed(now - 5)), stm("k"));
   for (let s = 0; s < 3600; s += 5) {
@@ -166,4 +202,17 @@ test("STM stays well inside its daily limit", async () => {
     await new Promise((r) => setImmediate(r));
   }
   assert.ok(poller.calls * 24 < 7000, String(poller.calls));
+});
+
+test("exo's delays and cancellations are kept, and an unreadable feed says what it looks like", async () => {
+  const trips = (entity: object[]) => new Uint8Array(FeedMessage.encode(FeedMessage.fromObject({ header: { gtfsRealtimeVersion: "2.0", timestamp: 1_000_000 }, entity })).finish());
+  const read = async (agency: Agency, entity: object[]) => JSON.parse((await respond(setup(() => new Response(trips(entity)), agency).poller, "/subway")).body);
+  const sent = [
+    { id: "1", tripUpdate: { trip: { tripId: "a", routeId: "1" }, stopTimeUpdate: [{ stopId: "MTL2C", departure: { delay: 120 } }, { stopId: "MTL1C", arrival: { delay: 0 } }] } },
+    { id: "2", tripUpdate: { trip: { tripId: "b", routeId: "1", scheduleRelationship: 3 } } },
+    { id: "3", tripUpdate: { trip: { tripId: "c", routeId: "1" }, stopTimeUpdate: [{ stopId: "MTL2C", departure: {} }] } },
+  ];
+  assert.deepEqual((await read(exo("k"), sent)).rows, [["a", "X1", "", [], [[0, "XMTL2C", 120], [0, "XMTL1C", 0]]], ["b", "X1", "", []]]);
+  assert.deepEqual((await read(TTC, sent)).rows, []);
+  assert.match((await read(exo("k"), sent.slice(2))).unused, /^1, such as .*"MTL2C"/);
 });

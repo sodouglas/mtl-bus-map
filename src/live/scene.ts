@@ -8,8 +8,8 @@ import { hull, shadowOf, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
-import { headed, repeats, signOf, type Place } from "./stations";
-import type { City } from "./cities";
+import { asSigned, headed, repeats, signOf, type Place } from "./stations";
+import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
 import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
@@ -147,7 +147,8 @@ export class Scene {
   private queue: (() => void)[] = [];
   private movers = new Map<string, Mover>();
   private trains: { route: string; live: Live; color: string }[] = [];
-  private hiddenModes = new Set<Mode>();
+  /** The one kind of vehicle to show while no route is open, or null for all. */
+  private only: Mode | null = null;
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
@@ -187,7 +188,7 @@ export class Scene {
     this.city = city;
     this.theme = theme;
     this.sky = sky;
-    this.layer = new VehicleLayer(city.centre);
+    this.layer = new VehicleLayer(city.centre, city.numbers);
     this.layer.setSky(sky);
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
@@ -224,7 +225,7 @@ export class Scene {
     };
     this.map.on("moveend", () => this.castShadows());
     this.map.on("idle", () => this.castShadows());
-    this.map.on("style.load", () => void numbersReady().then(() => !this.gone && this.setup()));
+    this.map.on("style.load", () => void numbersReady(city.numbers).then(() => !this.gone && this.setup()));
     this.map.on("click", (e) => this.click(e.point));
     this.map.on("wheel", (e) => {
       // Zooming in on the train you follow shouldn't lose it.
@@ -396,9 +397,9 @@ export class Scene {
       this.source("stops").setData(this.points(list.filter((p) => !p.station), true));
       this.source("stations").setData(lines(stations.flatMap((p) => p.dots.map((at) => point(at, { id: p.id })))));
       const named = stations.map((p) => {
-        const serving = p.routes.flatMap((id) => this.routes.get(id) ?? []);
+        const serving = asSigned(p.routes.flatMap((id) => this.routes.get(id) ?? []));
         const badges = `lines ${p.routes.join(" ")}`;
-        if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving), { pixelRatio: 2 });
+        if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving, this.city.numbers.line), { pixelRatio: 2 });
         return point([p.lon, p.lat], { id: p.id, name: p.name, badges, lines: serving.length, outside: this.numbers(p.outside, 6) });
       });
       this.source("station-names").setData(lines(named));
@@ -420,18 +421,34 @@ export class Scene {
       places.map((p) => {
         const inside = folded && p.part !== null;
         const name = inside ? p.short : p.name;
-        return point([p.lon, p.lat], { id: p.id, label: again.has(p.id) && !inside ? "" : [name, this.numbers(p.routes)].filter(Boolean).join("\n"), from: inside ? APART : 0 });
+        const numbers = this.numbers(p.routes);
+        const modes = p.routes.map((id) => this.routes.get(id)?.mode);
+        return point([p.lon, p.lat], {
+          id: p.id,
+          label: again.has(p.id) && !inside ? "" : [name, numbers].filter(Boolean).join("\n"),
+          from: inside ? APART : 0,
+          // For when stations are hidden, and a stop can't lean on its station's label.
+          alone: again.has(p.id) ? "" : [p.name, numbers].filter(Boolean).join("\n"),
+          streetcar: modes.includes("streetcar"),
+          bus: modes.includes("bus"),
+        });
       }),
     );
   }
 
-  /** Only the focused line's stations, and never a second name for the chosen stop. */
+  /** Only the focused line's stations, or the stops of the chosen kind, and never a second name for the chosen stop. */
   private filterStations(): void {
-    const only = this.focusStations && (["in", ["get", "id"], ["literal", this.focusStations]] as never);
+    const street = !this.focus && this.only !== "subway" ? this.only : null;
+    const only = street ? (false as never) : this.focusStations && (["in", ["get", "id"], ["literal", this.focusStations]] as never);
     const chosen = ["!=", ["get", "id"], this.pinned?.id ?? ""];
     this.map.setFilter("stations", only);
     this.map.setFilter("station-names", ["all", only ?? true, chosen] as never);
-    for (const id of ["live-stop-names", "focus-stop-names"]) this.map.setFilter(id, ["all", chosen, ["<=", ["get", "from"], ["zoom"]]] as never);
+    const near = ["<=", ["get", "from"], ["zoom"]];
+    this.map.setFilter("focus-stop-names", ["all", chosen, near] as never);
+    const served = street ? ["get", street] : this.focus !== null || !this.only;
+    this.map.setFilter("live-stops", ["all", served] as never);
+    this.map.setFilter("live-stop-names", ["all", chosen, served, street ? true : near] as never);
+    this.map.setLayoutProperty("live-stop-names", "text-field", ["get", street ? "alone" : "label"]);
   }
 
   setVehicles(rows: VehicleRow[], modes: Map<string, Mode>): void {
@@ -452,16 +469,18 @@ export class Scene {
     this.trains = trains;
   }
 
-  setHiddenModes(modes: Set<Mode>): void {
-    this.hiddenModes = modes;
-    const shown = (["subway", "streetcar", "bus"] as Mode[]).filter((m) => !modes.has(m));
+  setOnly(mode: Mode | null): void {
+    this.only = mode;
     this.whenReady(() => {
-      this.map.setFilter("network", ["in", ["get", "mode"], ["literal", shown.filter((m) => m !== "subway")]]);
+      this.map.setFilter("network", ["all", ["!=", ["get", "mode"], "subway"], mode ? ["==", ["get", "mode"], mode] : true]);
+      this.filterStations();
       for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
     });
   }
 
-  private linesShown = () => !this.focus && !this.hiddenModes.has("subway");
+  private shows = (mode: Mode) => !this.only || this.only === mode;
+
+  private linesShown = () => !this.focus && this.shows("subway");
 
   setMe(at: { lon: number; lat: number } | null): void {
     if (at) this.me.setLngLat([at.lon, at.lat]).addTo(this.map);
@@ -703,7 +722,7 @@ export class Scene {
     return d;
   }
 
-  private size = (mode: Mode, route: string) => (mode === "subway" ? (this.city.trainOn?.[route] ?? this.city.train) : SIZE[mode]);
+  private size = (mode: Mode, route: string) => (mode === "subway" ? trainOf(this.city, route) : SIZE[mode]);
 
   /** Seen from far away, full-size vehicles would hide the lines they run on. */
   private shrink = () => Math.max(0.6, Math.min(1, (this.map.getZoom() - 8.5) / 3.7));
@@ -792,7 +811,7 @@ export class Scene {
     } else {
       const mpp = metresPerPixel(this.map) * this.shrink();
       for (const m of this.movers.values()) {
-        if (this.hiddenModes.has(m.mode)) continue;
+        if (!this.shows(m.mode)) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
         const { faded, lift } = this.stands(m.route, m.trip);
@@ -812,7 +831,7 @@ export class Scene {
         const badge = this.bullet(m.route, m.trip, { lon, lat, bearing: m.bearing }, tall, m.mode, this.routes.get(m.route)?.color ?? m.color, out);
         this.seen.push({ route: m.route, trip: m.trip, lon, lat, body: [[lon + dx, lat + dy], [lon - dx, lat - dy]], half: width / 2, badge });
       }
-      if (!this.hiddenModes.has("subway")) {
+      if (this.shows("subway")) {
         for (const { route, live, color } of this.trains) {
           if (!live.started) continue;
           this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.2, out);
@@ -1024,11 +1043,12 @@ export class Scene {
       const times = a.next.filter((n) => n.time > now - 15).slice(0, 2).map((n) => wait(n.time));
       return { route: a.route, number: signOf(a.next[0].v.pattern.head).number, head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
     });
-    const planned = coming?.length && coming.every((a) => a.next[0].v.scheduled);
+    const planned = (coming ?? []).filter((a) => a.next[0].v.scheduled);
+    const timetable = !planned.length ? "" : planned.length === coming?.length ? "Times from the timetable" : `Scheduled, not live: ${this.numbers([...new Set(planned.map((a) => a.route))], 4)}`;
     const listed = new Set(rows.map((r) => r.route));
     const rest = this.numbers([...place.routes, ...place.outside].filter((id) => !listed.has(id)), 8);
     const el = this.card.getElement();
-    const key = JSON.stringify([place.id, title, rows, rest, planned, !coming]);
+    const key = JSON.stringify([place.id, title, rows, rest, timetable, !coming]);
     if (el.dataset.text === key) return false;
     el.dataset.text = key;
     const make = (tag: string, className: string, ...inside: (Node | string)[]) => {
@@ -1041,7 +1061,7 @@ export class Scene {
       ...rows.filter((r) => this.routes.has(r.route)).map((r) => make("div", "card-row", this.badge(this.routes.get(r.route)!, r.number), make("span", "", r.head), make("b", "", r.times))),
       ...(rest ? [make("div", "card-rest", rows.length ? `Also ${rest}` : rest)] : []),
       ...(coming ? [] : [make("div", "card-rest", "Getting times")]),
-      ...(planned ? [make("div", "card-rest", "Times from the timetable")] : []),
+      ...(timetable ? [make("div", "card-rest", timetable)] : []),
     );
     return true;
   }

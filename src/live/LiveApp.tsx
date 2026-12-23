@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
-import { CITIES, isLive, type City } from "./cities";
-import { ALERTS, arrivals, loadNetwork, loadStops, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
+import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cities";
+import { arrivals, loadNetwork, loadStops, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
@@ -45,7 +45,8 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
 
   const [me, setMe] = useState<Me | null>(null);
   const [query, setQuery] = useState("");
-  const [hidden, setHidden] = useState<Set<Mode>>(new Set());
+  /** The one kind of vehicle on the map, or null for all of them. */
+  const [only, setOnly] = useState<Mode | null>(null);
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
@@ -57,17 +58,26 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
 
   // Which routes this view needs, and so which feeds to ask for.
   const ids =
-    view.kind === "city" ? city.trains
+    view.kind === "city" ? (city.trains ?? routes.filter((r) => r.mode === "subway").map((r) => r.id).join(" "))
     : view.kind === "stop" ? (byStop.get(view.stop)?.routes ?? []).join(" ")
     : view.route;
-  const paths = [...new Set(["/vehicles", ALERTS, ...ids.split(" ").filter((id) => id && isLive(city, id)).map((id) => (id.startsWith("S") ? "/subway" : `/route/${id}`))])].join(" ");
-  const feeds = useFeeds(city, paths);
-  const { lives: running, ready } = useLives(city, ids, feeds, now);
-  const alerts = (feeds.data[ALERTS] as Snapshot<AlertRow> | undefined)?.rows ?? NO_ALERTS;
+  const shownIds = ids.split(" ").filter(Boolean);
+  const [main, ...others] = city.agencies;
+  const nearby = [main, ...others.filter((a) => shownIds.some((id) => agencyOf(city, id) === a))];
+  const paths = [...new Set([...nearby.flatMap((a) => a.feeds.map((f) => `/${a.id}${f}`)), ...shownIds.filter((id) => isLive(city, id)).map((id) => feedOf(city, id))])].join(" ");
+  const feeds = useFeeds(paths);
+  // An agency that can't be reached, and whose last answer is too old to show.
+  const down = [...feeds.missing, ...feeds.failing.filter((id) => !(now - Math.max(feeds.data[`/${id}/subway`]?.t ?? 0, feeds.data[`/${id}/vehicles`]?.t ?? 0) < 300))];
+  const { lives: running, ready: found, heads } = useLives(city, ids, feeds, now);
+  const ready = found && routes.length > 0;
+  const alerts = useMemo(() => {
+    const all = city.agencies.flatMap((a) => (feeds.data[`/${a.id}/alerts`] as Snapshot<AlertRow> | undefined)?.rows ?? []);
+    return all.length ? all : NO_ALERTS;
+  }, [city, feeds]);
   // A timetable can't know that a line has stopped. Showing its trains moving would be false.
   const lives = useMemo(() => {
-    const stopped = alerts.flatMap((a) => (a[0] === "closed" ? a[2].filter((id) => !isLive(city, id)) : []));
-    return stopped.length ? new Map([...running].map(([id, list]) => [id, stopped.includes(id) ? NO_LIVES : list])) : running;
+    const stopped = alerts.flatMap((a) => (a[0] === "closed" ? a[2].filter((id) => hasTimetable(city, id)) : []));
+    return stopped.length ? new Map([...running].map(([id, list]) => [id, stopped.includes(id) ? list.filter((v) => !v.scheduled) : list])) : running;
   }, [running, alerts, city]);
 
   const box = useRef<HTMLDivElement>(null);
@@ -114,9 +124,13 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setPlaces(places, byStop), [scene, places, byStop]);
   useEffect(() => scene?.setMe(me), [scene, me]);
-  useEffect(() => scene?.setHiddenModes(hidden), [scene, hidden]);
+  // A stop the rider opens must show what serves it, even if they had picked another kind.
+  const opened = view.kind === "stop" ? byStop.get(view.stop) : undefined;
+  const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
+  useEffect(() => scene?.setOnly(mode), [scene, mode]);
 
-  const vehicles = feeds.data["/vehicles"] as Snapshot<VehicleRow> | undefined;
+  // The main agency's buses and streetcars. The others' trains are placed by `lives`.
+  const vehicles = feeds.data[`/${main.id}/vehicles`] as Snapshot<VehicleRow> | undefined;
   useEffect(() => {
     if (scene && vehicles && routes.length) scene.setVehicles(vehicles.rows, new Map(routes.map((r) => [r.id, r.mode])));
   }, [scene, vehicles, routes]);
@@ -136,7 +150,10 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
     const d = dir ?? trip?.pattern.dir;
     return d === undefined ? NO_LIVES : routeLives.filter((v) => v.pattern.dir === d);
   }, [routeLives, dir, trip]);
-  const feedTime = routeId && !isLive(city, routeId) ? Math.floor(now / 30) * 30 : routeId ? feeds.data[routeId.startsWith("S") ? "/subway" : `/route/${routeId}`]?.t : undefined;
+  const live = routeId !== null && isLive(city, routeId, down);
+  const feedTime = routeId === null ? undefined : live ? (hasTimetable(city, routeId) ? feeds.data[`/${agencyOf(city, routeId).id}/vehicles`] : feeds.data[feedOf(city, routeId)])?.t : Math.floor(now / 30) * 30;
+  const owner = routeId === null ? main : agencyOf(city, routeId);
+  const missing = feeds.missing.includes(main.id);
   const gaps = useMemo(() => (dir === null || !feedTime ? [] : findGaps(sameWay, feedTime)), [sameWay, dir, feedTime]);
 
   // The rider's stop: the one in the URL, or the vehicle's next one.
@@ -213,7 +230,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
             const covers = (c: City) => metres(at.lon, at.lat, ...c.centre) <= c.reach;
             if (!covers(city)) {
               const other = Object.values(CITIES).find(covers);
-              return done(other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${city.agency} area. Search for a stop instead.`);
+              return done(other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${main.name} area. Search for a stop instead.`);
             }
             setMe(at);
             if (then === "show") scene?.showMe(at);
@@ -228,7 +245,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
           { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 },
         );
       }),
-    [city, scene, places],
+    [city, main, scene, places],
   );
 
   // A new view starts at its top, not wherever the last one was scrolled to.
@@ -256,11 +273,11 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
   }, [page]);
 
   const error = network.error ?? stopFile.error;
-  const shared = { city, from, now, me, routeById, byStop, alerts, missing: feeds.missing };
+  const shared = { city, from, now, me, routeById, byStop, alerts, down, missing };
   const color = route?.color ?? "var(--ink)";
 
   return (
-    <div className="live">
+    <div className="live" style={{ "--line-number": city.numbers.line, "--route-number": city.numbers.route } as CSSProperties}>
       <div className="map" ref={box} aria-label={`3D map of ${city.name} transit`} />
       {sky && (sky.rain > 0 || sky.snow > 0) && <Falling rain={sky.rain} snow={sky.snow} dark={theme === "dark"} />}
       <header className="top" ref={top}>
@@ -286,17 +303,17 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} hidden={hidden} setHidden={setHidden} query={query} setQuery={setQuery} locate={locate} ready={ready} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} only={only} setOnly={setOnly} query={query} setQuery={setQuery} locate={locate} ready={ready} />
         ) : view.kind === "route" ? (
-          <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} gaps={gaps} ready={ready} />
+          <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (
           <StopPanel {...shared} place={byStop.get(view.stop) ?? null} lives={lives} ready={ready} locate={locate} />
         ) : (
-          <TripPanel {...shared} route={route} trip={trip} row={vehicles?.rows.find((r) => r[2] === view.trip) ?? null} lives={sameWay} stopId={target} ready={ready} camera={camera} setCamera={(c) => (c === "free" ? scene?.letGo() : scene?.setCamera(c))} showLine={() => trip && scene?.showLine(trip)} locate={locate} chosen={view.stop !== null} />
+          <TripPanel {...shared} route={route} trip={trip} row={(feeds.data[`/${owner.id}/vehicles`] as typeof vehicles)?.rows.find((r) => r[2] === view.trip) ?? null} lives={sameWay} stopId={target} ready={ready} camera={camera} setCamera={(c) => (c === "free" ? scene?.letGo() : scene?.setCamera(c))} showLine={() => trip && scene?.showLine(trip)} locate={locate} chosen={view.stop !== null} />
         )}
         </div>
       </main>
-      <Dock ref={dock} city={city} source={routeId ? (!isLive(city, routeId) ? "planned" : feeds.missing ? "none" : "live") : city.live ? "live" : feeds.missing ? "planned" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
+      <Dock ref={dock} agency={owner.name} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
       {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} note="Map data © OpenStreetMap contributors" />}
     </div>
   );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
 import { distanceAt } from "./motion.ts";
-import { runsOn, scheduledLives, serviceDay } from "./schedule.ts";
+import { fromGps, mixedLives, runsOn, scheduledLives, serviceDay } from "./schedule.ts";
 
 const shape: ShapePoint[] = [[-73.6, 45.5, 0], [-73.6, 45.52, 2226]];
 const weekdays = { days: "1111100", from: "20261026", to: "20261230", added: [], removed: ["20261225"] };
@@ -45,4 +45,69 @@ test("trips after midnight belong to the day before", () => {
 test("trains about to leave are listed but not started", () => {
   const [v] = scheduledLives(file, at("2026-12-21T16:50:00-05:00"));
   assert.equal(v.started, false);
+});
+
+test("GPS alone says how late a train is, and moves its other stops by as much", () => {
+  const now = at("2026-12-21T17:06:00-05:00");
+  const half: [number, number] = [-73.6, 45.5 + 500 / 111320];
+  // Half way to b, which it should have been at 30 s after leaving at 17:00.
+  const v = fromGps(file, "day", "61", { lon: half[0], lat: half[1], t: now, seq: 0 }, now)!;
+  assert.ok(Math.abs(v.late - 330) <= 2, String(v.late));
+  assert.equal(v.calls[0][0], 2);
+  assert.ok(Math.abs(v.calls[0][1] - now - 30) <= 2);
+  assert.equal(v.gpsAt, now);
+});
+
+test("a train ahead of its timetable waits instead of running early", () => {
+  const now = at("2026-12-21T16:55:00-05:00");
+  const v = fromGps(file, "day", "61", { lon: -73.6, lat: 45.5, t: now, seq: 1 }, now)!;
+  assert.equal(v.started, false);
+  assert.equal(v.calls[0][1], at("2026-12-21T17:00:00-05:00"));
+});
+
+test("a partial feed: GPS wins over the timetable, which fills in the rest, and nothing shows twice", () => {
+  const now = at("2026-12-21T17:01:00-05:00");
+  const both = { ...file, trips: { ...file.trips, other: [0, 0, 17 * 3600, 0] as [number, number, number, number] } };
+  const lives = mixedLives(both, [], [["61", "S1", "day", -73.6, 45.505, 0, now, 0], ["9", "S1", "unknown", -73.6, 45.505, 0, now, 0]], now);
+  assert.deepEqual(lives.map((v) => [v.trip, v.gpsAt !== null, !!v.scheduled]), [["day", true, false], ["other", false, true]]);
+  assert.equal(mixedLives(both, [["day", "S1", "61", [[3, now + 60]]]], [], now).find((v) => v.trip === "day")!.calls.length, 1);
+  assert.deepEqual(mixedLives(both, [], [["61", "S1", "day", -73.6, 45.505, 0, now - 3600, 0]], now).map((v) => !!v.scheduled), [true, true]);
+});
+
+test("delays move a train without GPS, and hold until the next stop that has its own", () => {
+  const now = at("2026-12-21T17:01:00-05:00");
+  const [v] = mixedLives(file, [["day", "S1", "", [], [[0, "b", 120], [3, "", 300]]]], [], now);
+  assert.equal(v.scheduled, undefined);
+  assert.deepEqual(v.calls.map((c) => c[1] - at("2026-12-21T17:00:00-05:00")), [120, 180, 480]);
+  assert.deepEqual(mixedLives(file, [["day", "S1", "", [], [[0, "elsewhere", 60]]]], [], now)[0].calls.map((c) => c[1] - at("2026-12-21T17:00:00-05:00")), [60, 120, 240]);
+});
+
+test("a late train is still shown after its timetable has ended", () => {
+  const now = at("2026-12-21T17:10:00-05:00");
+  assert.deepEqual(mixedLives(file, [], [], now), []);
+  assert.equal(mixedLives(file, [["day", "S1", "", [], [[0, "", 600]]]], [], now).length, 1);
+});
+
+test("a cancelled train is hidden, unless its GPS says it is running", () => {
+  const now = at("2026-12-21T17:01:00-05:00");
+  assert.deepEqual(mixedLives(file, [["day", "S1", "", []]], [], now), []);
+  assert.equal(mixedLives(file, [["day", "S1", "", []]], [["61", "S1", "day", -73.6, 45.505, 0, now, 0]], now).length, 1);
+});
+
+test("delays set the stops ahead of a train with GPS, unless its position proves them wrong", () => {
+  const now = at("2026-12-21T17:01:00-05:00");
+  const next = (delay: number) => mixedLives(file, [["day", "S1", "", [], [[2, "", delay]]]], [["61", "S1", "day", -73.6, 45.5 + 500 / 111320, 0, now, 0]], now)[0];
+  assert.equal(next(90).calls[0][1], now + 90);
+  assert.equal(next(90).gpsAt, now);
+  // Due at b right now if on time, less 30 s: it is still half way there.
+  assert.ok(next(-60).calls[0][1] >= now);
+  const late = mixedLives(file, [["day", "S1", "", [], [[2, "", 0]]]], [["61", "S1", "day", -73.6, 45.5 + 500 / 111320, 0, now + 60, 0]], now + 60)[0];
+  assert.ok(Math.abs(late.late - 90) <= 2, String(late.late));
+});
+
+test("an expired file keeps its usual days for two weeks", () => {
+  const usual = { ...file, services: [{ ...weekdays, to: "20270102" }, friday] };
+  assert.deepEqual(scheduledLives(usual, at("2027-01-05T17:01:00-05:00")).map((v) => v.trip), ["day"]);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-09T17:01:00-05:00")), []);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-19T17:01:00-05:00")), []);
 });

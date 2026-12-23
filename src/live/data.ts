@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import type { NetworkFile, RouteFile, ShapePoint, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt, type Arrivals } from "./arrivals";
-import { isLive, type City } from "./cities";
+import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
 import { buildLive, type Live } from "./motion";
-import { scheduledLives } from "./schedule";
+import { mixedLives, scheduledLives } from "./schedule";
 import type { Place } from "./stations";
 
-/** The setting names TTC's path. STM's sits beside it. */
+/** The setting names TTC's path. The other agencies' sit beside it. */
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/ttc\/?$/, "");
 const FILES = `${import.meta.env.BASE_URL}live`;
 
-export const ALERTS = "/alerts";
+const isAlerts = (path: string) => path.endsWith("/alerts");
+const ownerOf = (path: string) => path.split("/")[1] as AgencyId;
 
 const cache = new Map<string, Promise<unknown>>();
 function file<T>(path: string): Promise<T> {
@@ -27,12 +28,16 @@ function file<T>(path: string): Promise<T> {
   return p;
 }
 
+/** One file from each agency. Only the city's main agency is needed for the map to work. */
+const fromEach = <T,>(city: City, name: string, none: T): Promise<T[]> =>
+  Promise.all(city.agencies.map((a, i) => (i ? file<T>(`${a.id}/${name}`).catch(() => none) : file<T>(`${a.id}/${name}`))));
+
 export const loadNetwork = async (city: City): Promise<NetworkFile> => {
-  const network = await file<NetworkFile>(`${city.files}/network.json`);
-  return { ...network, routes: network.routes.map((r) => ({ ...r, color: city.signs?.[r.color.toLowerCase()] ?? r.color, night: !!city.signs && /^3\d\d$/.test(r.short) })) };
+  const networks = await fromEach<NetworkFile>(city, "network.json", { generated: "", routes: [] });
+  return { ...networks[0], routes: networks.flatMap((n) => n.routes).map((r) => ({ ...r, color: city.signs?.[r.color.toLowerCase()] ?? r.color, night: !!city.signs && /^3\d\d$/.test(r.short) })) };
 };
-export const loadStops = (city: City) => file<StopRow[]>(`${city.files}/stops.json`);
-const loadRoute = (city: City, id: string) => file<RouteFile>(`${city.files}/routes/${id}.json`);
+export const loadStops = async (city: City) => (await fromEach<StopRow[]>(city, "stops.json", [])).flat();
+const loadRoute = (city: City, id: string) => file<RouteFile>(`${agencyOf(city, id).id}/routes/${id}.json`);
 
 export function useLoaded<T>(load: (city: City) => Promise<T>, city: City): { value: T | null; error: string | null } {
   const [state, setState] = useState<{ value: T | null; error: string | null }>({ value: null, error: null });
@@ -60,15 +65,20 @@ export function useNow(): number {
 }
 
 export interface Feeds {
+  /** By path, such as "/stm/vehicles". */
   data: Record<string, Snapshot<unknown>>;
-  failing: boolean;
-  /** The server has no key for this agency, so nothing live is coming. */
-  missing: boolean;
+  /** Agencies whose last answer was an error. */
+  failing: AgencyId[];
+  /** Agencies the server has no key for, so nothing live is coming. */
+  missing: AgencyId[];
 }
 
+const without = (list: AgencyId[], id: AgencyId) => (list.includes(id) ? list.filter((x) => x !== id) : list);
+const including = (list: AgencyId[], id: AgencyId) => (list.includes(id) ? list : [...list, id]);
+
 /** Polls our own API (never the agency) while the tab is visible. `paths` is a space-separated list. */
-export function useFeeds(city: City, paths: string): Feeds {
-  const [feeds, setFeeds] = useState<Feeds>({ data: {}, failing: false, missing: false });
+export function useFeeds(paths: string): Feeds {
+  const [feeds, setFeeds] = useState<Feeds>({ data: {}, failing: [], missing: [] });
 
   useEffect(() => {
     const abort = new AbortController();
@@ -76,27 +86,28 @@ export function useFeeds(city: City, paths: string): Feeds {
     const waiting = new Set<string>();
 
     const poll = async (path: string) => {
+      const agency = ownerOf(path);
       if (document.hidden) {
         waiting.add(path);
         return;
       }
       let wait = 20;
       try {
-        const res = await fetch(`${API}/${city.files}${path}`, { signal: abort.signal });
+        const res = await fetch(`${API}${path}`, { signal: abort.signal });
         if (res.status === 501) {
-          setFeeds((f) => ({ ...f, missing: true }));
+          setFeeds((f) => ({ ...f, missing: including(f.missing, agency) }));
           return;
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const snap = (await res.json()) as Snapshot<unknown>;
         if (abort.signal.aborted) return;
-        setFeeds((f) => ({ ...f, data: { ...f.data, [path]: snap }, failing: path === ALERTS ? f.failing : false }));
+        setFeeds((f) => ({ ...f, data: { ...f.data, [path]: snap }, failing: isAlerts(path) ? f.failing : without(f.failing, agency) }));
         // Ask again just after the next update is due.
-        wait = path === ALERTS ? 60 : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
+        wait = isAlerts(path) ? 60 : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
       } catch {
         if (abort.signal.aborted) return;
         // Alerts are an extra. Without them the map is still live.
-        if (path !== ALERTS) setFeeds((f) => ({ ...f, failing: true }));
+        if (!isAlerts(path)) setFeeds((f) => ({ ...f, failing: including(f.failing, agency) }));
       }
       const id = setTimeout(() => {
         timers.delete(id);
@@ -118,7 +129,7 @@ export function useFeeds(city: City, paths: string): Feeds {
       timers.forEach(clearTimeout);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [city, paths]);
+  }, [paths]);
 
   return feeds;
 }
@@ -135,7 +146,12 @@ export async function arrivals(city: City, place: Place, now: number): Promise<A
     place.routes.slice(0, 6).map(async (id): Promise<[string, Live[]]> => {
       const routeFile = await loadRoute(city, id);
       if (!isLive(city, id)) return [id, scheduledLives(routeFile, now)];
-      const res = await fetch(`${API}/${city.files}${id.startsWith("S") ? "/subway" : `/route/${id}`}`);
+      if (hasTimetable(city, id)) {
+        const rows = async <T,>(path: string) => fetch(`${API}${path}`).then(async (r) => (r.ok ? ((await r.json()) as Snapshot<T>).rows : []), (): T[] => []);
+        const [predicted, vehicles] = await Promise.all([rows<TripRow>(feedOf(city, id)), rows<VehicleRow>(`/${agencyOf(city, id).id}/vehicles`)]);
+        return [id, mixedLives(routeFile, predicted, vehicles, now)];
+      }
+      const res = await fetch(`${API}${feedOf(city, id)}`);
       if (!res.ok) return [id, []];
       const trips = (await res.json()) as Snapshot<TripRow>;
       return [id, trips.rows.flatMap(([trip, route, vehicle, calls]) => (route === id ? (buildLive(routeFile, trip, vehicle, calls, null, trips.t) ?? []) : []))];
@@ -146,9 +162,9 @@ export async function arrivals(city: City, place: Place, now: number): Promise<A
 
 /**
  * Every running trip on the given routes, positioned. `ids` is a space-separated list.
- * `now` only matters without a live feed, where it is read twice a minute.
+ * `now` only matters where there is a timetable. It is read twice a minute.
  */
-export function useLives(city: City, ids: string, feeds: Feeds, now: number): { lives: Map<string, Live[]>; ready: boolean } {
+export function useLives(city: City, ids: string, feeds: Feeds, now: number): { lives: Map<string, Live[]>; ready: boolean; heads: Map<string, (string | undefined)[]> } {
   const [files, setFiles] = useState<Record<string, RouteFile>>({});
   useEffect(() => {
     let live = true;
@@ -163,19 +179,21 @@ export function useLives(city: City, ids: string, feeds: Feeds, now: number): { 
     };
   }, [city, ids]);
 
-  const tick = ids.split(" ").every((id) => !id || isLive(city, id)) ? 0 : Math.floor(now / 30) * 30;
+  const tick = ids.split(" ").every((id) => !id || !hasTimetable(city, id)) ? 0 : Math.floor(now / 30) * 30;
   return useMemo(() => {
     const lives = new Map<string, Live[]>();
-    const vehicles = feeds.data["/vehicles"] as Snapshot<VehicleRow> | undefined;
-    const fixes = new Map(vehicles?.rows.map((r) => [r[2], r]));
+    const fixes = new Map(city.agencies.flatMap((a) => (feeds.data[`/${a.id}/vehicles`] as Snapshot<VehicleRow> | undefined)?.rows.map((r): [string, VehicleRow] => [r[2], r]) ?? []));
     const list = ids.split(" ").filter(Boolean);
+    // Where each direction goes, for when nothing is running that way.
+    const heads = new Map(Object.entries(files).map(([id, f]) => [id, [0, 1].map((dir) => f.patterns.find((p) => p.dir === dir)?.head)]));
     for (const id of list) {
-      if (!isLive(city, id)) {
-        if (files[id]) lives.set(id, scheduledLives(files[id], tick));
+      if (hasTimetable(city, id)) {
+        const predicted = isLive(city, id) ? (feeds.data[feedOf(city, id)] as Snapshot<TripRow> | undefined) : undefined;
+        const placed = feeds.data[`/${agencyOf(city, id).id}/vehicles`] as Snapshot<VehicleRow> | undefined;
+        if (files[id]) lives.set(id, isLive(city, id) ? mixedLives(files[id], predicted?.rows ?? [], placed?.rows ?? [], tick, predicted?.t) : scheduledLives(files[id], tick));
         continue;
       }
-      const all = id.startsWith("S") ? "/subway" : `/route/${id}`;
-      const trips = feeds.data[all] as Snapshot<TripRow> | undefined;
+      const trips = feeds.data[feedOf(city, id)] as Snapshot<TripRow> | undefined;
       const routeFile = files[id];
       if (!trips || !routeFile) continue;
       const out: Live[] = [];
@@ -187,6 +205,6 @@ export function useLives(city: City, ids: string, feeds: Feeds, now: number): { 
       }
       lives.set(id, out);
     }
-    return { lives, ready: list.every((id) => lives.has(id)) };
+    return { lives, ready: list.every((id) => lives.has(id)), heads };
   }, [city, ids, files, feeds, tick]);
 }
