@@ -140,6 +140,12 @@ export async function tripPaths(city: City, route: string, running: string[]): P
   return [...new Set(running.flatMap((trip) => patterns[trips[trip]?.[0]]?.shape ?? []))].map((shape) => shapes[shape]);
 }
 
+/** Looks up what a trip on this route has on its sign, for vehicles whose route isn't open. */
+export async function tripHeads(city: City, route: string): Promise<(trip: string) => string | undefined> {
+  const { trips, patterns } = await loadRoute(city, route);
+  return (trip) => patterns[trips[trip]?.[0]]?.head;
+}
+
 /** One reading of what is coming to a stop, for its label on the map. Busy terminals only get their first few routes. */
 export async function arrivals(city: City, place: Place, now: number): Promise<Arrivals[]> {
   const lives = await Promise.all(

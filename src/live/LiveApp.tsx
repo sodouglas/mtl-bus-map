@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
 import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cities";
-import { arrivals, loadNetwork, loadStops, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
+import { arrivals, loadNetwork, loadStops, tripHeads, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
@@ -95,6 +95,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
     s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
     s.arrivals = (place) => arrivals(city, place, Date.now() / 1000);
     s.paths = (route, trips) => tripPaths(city, route, trips);
+    s.heads = (route) => tripHeads(city, route);
     s.onPick = (p) => go("stop" in p ? { kind: "stop", stop: p.stop } : { kind: "trip", route: p.route, trip: p.trip, stop: null });
     // Handing React an object that wraps a WebGL map: it can only exist after mount.
     setScene(s);
