@@ -69,6 +69,8 @@ interface Seen {
 
 /** Smallest drawn size in pixels, [whole length, width]. Real ones would vanish at city scale. */
 const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22, 6.5], bus: [14, 5.5] };
+/** Around each train, in pixels: its track has the same colour, and yellow on yellow is hard to see. It fades as the real paint appears, which stands out by itself. */
+const OUTLINE = 1.5;
 /** Vehicles turn from their colour to their real paint between these multiples of their least width. */
 const REAL = [1.4, 1.9];
 const GLIDE = 30;
@@ -290,7 +292,7 @@ export class Scene {
     for (const from of ["network", "focus"]) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
       this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": look.bed, "line-width": wide(6, 20) } }, "buildings");
-      this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 0.9] } }, "buildings");
+      this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": 0.55 } }, "buildings");
     }
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     // Pointing at a vehicle: a veil over every street and line, then its own route on top. Opacity fades by itself.
@@ -836,6 +838,7 @@ export class Scene {
     const { faded, lift } = this.stands(route, v.trip);
     const [least, slim] = this.least(mode, boost * lift);
     const paint = this.fadedColor(color, faded);
+    const rim = this.fadedColor("#ffffff", faded);
     const long = Math.max(1, (least * mpp) / (cars * len)) * len;
     const wide = Math.max(width, slim * mpp);
     const tall = height * Math.min(wide / width, 6);
@@ -843,18 +846,16 @@ export class Scene {
     const body: [number, number][] = [[head.lon, head.lat]];
     for (let i = 0; i < cars; i++) {
       const p = along(v.shape, Math.max(0, d - (i + 0.5) * long));
-      out.cars.push(this.dress({ ...p, length: long, width: wide, height: tall, color: paint }, route, mode, i, cars, plain, faded, Math.max(width, this.least(mode, boost)[1] * mpp)));
+      const car = this.dress({ ...p, length: long, width: wide, height: tall, color: paint }, route, mode, i, cars, plain, faded, Math.max(width, this.least(mode, boost)[1] * mpp));
+      if (mode === "subway") car.outline = { width: OUTLINE * mpp * (1 - (car.model?.real ?? 0)), color: rim };
+      out.cars.push(car);
       const q = along(v.shape, Math.max(0, d - (i + 1) * long));
       body.push([q.lon, q.lat]);
     }
     const badge = this.bullet(route, v.trip, v.pattern.head, head, tall, mode, color, out);
     this.seen.push({ route, trip: v.trip, lon: head.lon, lat: head.lat, live: v, body, half: wide / 2, badge });
 
-    const tail = along(v.shape, Math.max(0, d - cars * long));
-    if (v.started) {
-      out.glows.push({ ...head, length: wide * 4 * (1 - faded), width: wide * 0.8, color: "#fff6dc" });
-      out.glows.push({ ...tail, bearing: tail.bearing + 180, length: wide * 5 * (1 - faded), width: wide * 0.6, color });
-    }
+    if (v.started) out.glows.push({ ...head, length: wide * 4 * (1 - faded), width: wide * 0.8, color: "#fff6dc" });
   }
 
   /** Without a bearing from the agency, a vehicle faces the way its route goes where it is, once that route's schedule is read. */

@@ -27,9 +27,11 @@ export interface Car {
   color: string;
   /** Drawn as this real vehicle, going from `color` (0) to its own paint (1). */
   model?: { piece: Piece; real: number };
+  /** A line around it, in metres, so it can't blend into a track of its own colour. */
+  outline?: { width: number; color: string };
 }
 
-/** Light ahead of a train, or the glow it leaves behind. */
+/** Light ahead of a train. */
 export interface Glow {
   lon: number;
   lat: number;
@@ -59,10 +61,22 @@ export interface Bullet {
 
 const MAX_CARS = 6000;
 const MAX_MODELS = 1600;
+const MAX_OUTLINES = 3000;
 const MAX_GLOWS = 1200;
 const MAX_BULLETS = 900;
 /** The pointed shape behind a number is this much bigger, to leave room for its tip. */
 const POINTER = 1.9;
+
+/** A tunnel-shaped cross-section, so trains read as smooth tubes rather than bricks. 1×1×1, facing +y. */
+function tubeGeometry(): THREE.BufferGeometry {
+  const face = new THREE.Shape();
+  face.moveTo(-0.5, 0.08);
+  face.lineTo(-0.5, 0.62);
+  face.bezierCurveTo(-0.5, 0.9, -0.34, 1, 0, 1);
+  face.bezierCurveTo(0.34, 1, 0.5, 0.9, 0.5, 0.62);
+  face.lineTo(0.5, 0.08);
+  return new THREE.ExtrudeGeometry(face, { depth: 0.985, bevelEnabled: false, curveSegments: 5 }).rotateX(Math.PI / 2).translate(0, 0.4925, 0);
+}
 
 /** One car, 1×1×1, facing +y. Vertex colours are tinted by each vehicle's colour. */
 function carGeometry(): THREE.BufferGeometry {
@@ -73,17 +87,8 @@ function carGeometry(): THREE.BufferGeometry {
     return flat;
   };
   const box = (w: number, l: number, h: number, z: number, shade: number) => shaded(new THREE.BoxGeometry(w, l, h).translate(0, 0, z), shade);
-  // A tunnel-shaped cross-section, so trains read as smooth tubes rather than bricks.
-  const face = new THREE.Shape();
-  face.moveTo(-0.5, 0.08);
-  face.lineTo(-0.5, 0.62);
-  face.bezierCurveTo(-0.5, 0.9, -0.34, 1, 0, 1);
-  face.bezierCurveTo(0.34, 1, 0.5, 0.9, 0.5, 0.62);
-  face.lineTo(0.5, 0.08);
-  const body = new THREE.ExtrudeGeometry(face, { depth: 0.985, bevelEnabled: false, curveSegments: 5 });
-  body.rotateX(Math.PI / 2).translate(0, 0.4925, 0);
   return mergeGeometries([
-    shaded(body, 1),
+    shaded(tubeGeometry(), 1),
     box(1.02, 0.86, 0.2, 0.52, 0.2), // side windows
     box(0.72, 0.99, 0.26, 0.56, 0.14), // windscreens
     box(0.9, 1, 0.5, 0.36, 0.3), // the dark gangway that shows between cars
@@ -141,6 +146,7 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.Camera();
   private readonly mesh: THREE.InstancedMesh;
+  private readonly outline: THREE.InstancedMesh;
   private readonly models = new Map<Piece, THREE.InstancedMesh>();
   private readonly paint = paintMaterial();
   private readonly glow: THREE.InstancedMesh;
@@ -239,6 +245,13 @@ export class VehicleLayer implements CustomLayerInterface {
     this.mesh.frustumCulled = false;
     this.mesh.setColorAt(0, this.tint.set("#ffffff"));
     this.scene.add(this.mesh);
+
+    // Slightly larger cars, painted before any real one and without depth, so that all but a rim around the whole train gets covered.
+    this.outline = new THREE.InstancedMesh(tubeGeometry(), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }), MAX_OUTLINES);
+    this.outline.renderOrder = -1;
+    this.outline.frustumCulled = false;
+    this.outline.setColorAt(0, this.tint.set("#ffffff"));
+    this.scene.add(this.outline);
 
     this.glow = new THREE.InstancedMesh(glowGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }), MAX_GLOWS);
     this.glow.frustumCulled = false;
@@ -476,6 +489,7 @@ export class VehicleLayer implements CustomLayerInterface {
     this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as ArrayLike<number> as number[]).multiply(this.model);
 
     let n = 0;
+    let o = 0;
     for (const mesh of this.models.values()) mesh.count = 0;
     for (const c of this.cars) {
       const [x, y] = this.local(c.lon, c.lat);
@@ -491,8 +505,22 @@ export class VehicleLayer implements CustomLayerInterface {
       mesh.setMatrixAt(i, this.dummy.matrix);
       mesh.setColorAt(i, this.tint.set(c.color));
       if (c.model) (mesh.geometry.getAttribute("real") as THREE.InstancedBufferAttribute).setX(i, c.model.real);
+      if (c.outline?.width && o < MAX_OUTLINES) {
+        const { width, color } = c.outline;
+        this.dummy.scale.set(c.width + 2 * width, c.length + 2 * width, c.height + width);
+        this.dummy.updateMatrix();
+        this.outline.setMatrixAt(o, this.dummy.matrix);
+        this.outline.setColorAt(o++, this.tint.set(color));
+      }
     }
     this.mesh.count = n;
+    this.outline.count = o;
+    // Only the part in use goes to the GPU.
+    for (const attribute of o ? [this.outline.instanceMatrix, this.outline.instanceColor!] : []) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, o * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
     for (const mesh of [this.mesh, ...this.models.values()]) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
