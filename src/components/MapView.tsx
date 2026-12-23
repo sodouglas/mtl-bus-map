@@ -1,22 +1,16 @@
 import { useEffect, useRef } from "react";
-import {
-  MapContainer,
-  TileLayer,
-  Polyline,
-  Tooltip,
-  ZoomControl,
-  useMapEvents,
-} from "react-leaflet";
-import L from "leaflet";
-import { flyLatLngToVisualCenter } from "../mapVisualLayout";
+import { MapContainer, Polyline, Tooltip, useMapEvents } from "react-leaflet";
+import type L from "leaflet";
+import type { Looks } from "../live/theme";
 import type { RouteData, SelectedLocation, NearestStop } from "../types";
+import { BaseMap } from "./BaseMap";
 import { LocationMarker } from "./LocationMarker";
 import { NearestStopMarkers } from "./NearestStopMarkers";
+import { RouteBadge } from "./RouteBadge";
 import { RouteArrows } from "./RouteArrows";
 import { RouteStopMarkers } from "./RouteStopMarkers";
 import { MapCenterPin } from "./MapCenterPin";
 import { MapClickHandler } from "./MapClickHandler";
-import { LocateButton } from "./LocateButton";
 import { UserLocationDot } from "./UserLocationDot";
 
 interface Props {
@@ -36,13 +30,19 @@ interface Props {
   onPinCancel?: () => void;
   center: [number, number];
   defaultZoom: number;
-  sidebarOpen?: boolean;
-  /** Bumps when the user picks a location (search or pin) so the map recenters. */
-  mapFocus?: { token: number; lat: number; lng: number } | null;
-  /** Last GPS fix from the locate control; shown as a dot on the map. */
+  looks: Looks;
+  /** The map itself, once it exists. */
+  map: L.Map | null;
+  onMap: (map: L.Map | null) => void;
+  /** Last GPS fix from the location button; shown as a dot on the map. */
   userLocation?: { lat: number; lng: number } | null;
-  onUserLocation?: (lat: number, lng: number) => void;
 }
+
+/** The dark bed under a route, as on the live map. A bus route gets a thin edge instead. */
+const CASING = {
+  dark: { metro: "#101010", other: "#101010" },
+  light: { metro: "#404040", other: "#ffffff" },
+};
 const ORIGIN_COLOR = "#3A86FF";
 const DESTINATION_COLOR = "#E63946";
 
@@ -86,17 +86,15 @@ export function MapView({
   onPinCancel,
   center,
   defaultZoom,
-  sidebarOpen = true,
-  mapFocus = null,
+  looks,
+  map,
+  onMap,
   userLocation = null,
-  onUserLocation,
 }: Props) {
-  const mapRef = useRef<L.Map | null>(null);
   const skipMapClick = useRef(false);
-  const lastFocusToken = useRef(0);
 
   useEffect(() => {
-    const container = mapRef.current?.getContainer();
+    const container = map?.getContainer();
     if (!container) return;
 
     if (highlightedRouteIds.size > 0) {
@@ -116,30 +114,11 @@ export function MapView({
         (el as SVGElement).style.opacity = "";
       });
     }
-  }, [highlightedRouteIds, selectedRoutes]);
-
-  useEffect(() => {
-    if (!mapFocus || mapFocus.token === lastFocusToken.current) return;
-    lastFocusToken.current = mapFocus.token;
-    const map = mapRef.current;
-    if (!map) return;
-    const desktop = window.matchMedia("(min-width: 768px)").matches;
-    flyLatLngToVisualCenter(
-      map,
-      [mapFocus.lat, mapFocus.lng],
-      map.getZoom(),
-      {
-        width: window.innerWidth,
-        height: window.innerHeight,
-        desktop,
-        sidebarOpen,
-      },
-    );
-  }, [mapFocus, sidebarOpen]);
+  }, [map, highlightedRouteIds, selectedRoutes]);
 
   function handleConfirm() {
-    if (mapRef.current && onPinConfirm) {
-      const { lat, lng } = mapRef.current.getCenter();
+    if (map && onPinConfirm) {
+      const { lat, lng } = map.getCenter();
       onPinConfirm(lat, lng);
     }
   }
@@ -147,21 +126,14 @@ export function MapView({
   return (
     <>
       <MapContainer
-        ref={mapRef}
+        ref={onMap}
         center={center}
         zoom={defaultZoom}
-        className="map-container"
+        className={`map${pinModeActive && pinStyle === "click" ? " map--pin" : ""}`}
         zoomControl={false}
+        attributionControl={false}
       >
-        <ZoomControl position="topright" />
-        <LocateButton
-          sidebarOpen={sidebarOpen}
-          onUserLocation={onUserLocation}
-        />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <BaseMap theme={looks.theme} sky={looks.sky} />
         <ClearHighlightOnMapClick
           onClear={() => onHighlightRoute?.(null)}
           skipRef={skipMapClick}
@@ -173,9 +145,9 @@ export function MapView({
               key={`${route.id}-outline`}
               positions={route.path}
               pathOptions={{
-                color: "#222",
-                weight: isMetro ? 10 : 7,
-                opacity: 0.6,
+                color: CASING[looks.theme][isMetro ? "metro" : "other"],
+                weight: isMetro ? 11 : 7,
+                opacity: 1,
               }}
               eventHandlers={{
                 add: (e) => {
@@ -200,7 +172,7 @@ export function MapView({
               positions={route.path}
               pathOptions={{
                 color: lineColor,
-                weight: isMetro ? 7 : 5,
+                weight: isMetro ? 5 : 4,
                 opacity: 1,
               }}
               eventHandlers={{
@@ -220,15 +192,13 @@ export function MapView({
                 },
               }}
             >
-              <Tooltip sticky direction="top" className="route-tooltip">
-                <span className="route-tooltip-dot" style={{ background: lineColor }} />
-                <strong>{route.routeNumber}</strong>
-                {route.direction ? ` – ${route.direction}` : ""}
+              <Tooltip sticky direction="top" className="tag tag--route">
+                <RouteBadge route={route} /> {route.direction || route.name}
               </Tooltip>
             </Polyline>
           );
         })}
-        <RouteArrows selectedRoutes={selectedRoutes} colorMap={colorMap} />
+        <RouteArrows selectedRoutes={highlightedRouteIds.size ? selectedRoutes.filter((r) => highlightedRouteIds.has(r.id)) : selectedRoutes} />
         {showStops && (
           <RouteStopMarkers
             selectedRoutes={selectedRoutes}

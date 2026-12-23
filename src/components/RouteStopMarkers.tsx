@@ -45,14 +45,9 @@ export function RouteStopMarkers({ selectedRoutes, colorMap }: Props) {
             position={[stop.lat, stop.lng]}
             icon={icon}
           >
-            <Tooltip direction="top" className="stop-tooltip">
-              <strong>{route.routeNumber}</strong> — {stop.name}
-              {route.direction && (
-                <>
-                  <br />
-                  <small>{route.direction}</small>
-                </>
-              )}
+            <Tooltip direction="top" className="tag">
+              <b>{stop.name}</b>
+              <span>{[route.routeNumber, route.direction].filter(Boolean).join(" ")}</span>
             </Tooltip>
           </Marker>
         ));

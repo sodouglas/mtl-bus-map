@@ -1,16 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import type L from "leaflet";
 import "./App.css";
 import type { RouteData, SelectedLocation, NearestStop } from "./types";
 import type { CityConfig } from "./cityConfig";
 import { CITY_LIST, DEFAULT_CITY } from "./cityConfig";
 import { RouteList } from "./components/RouteList";
-import { SelectedIsland } from "./components/SelectedIsland";
+import { SelectedRoutes } from "./components/SelectedRoutes";
 import { MapView } from "./components/MapView";
 import { LocationSearchPair } from "./components/LocationSearchPair";
-import { RadiusControl } from "./components/RadiusControl";
+import { MapDock } from "./components/MapDock";
+import { Credits } from "./components/Credits";
 import { distanceToPolyline, findClosestStop } from "./geometry";
 import { reverseGeocode } from "./geocoding";
 import { WelcomeModal } from "./components/WelcomeModal";
+import { clearMiddle, showAt } from "./mapVisualLayout";
+import { AppearanceButton } from "./live/Appearance";
+import { useNow } from "./live/data";
+import { Falling } from "./live/Falling";
+import { swipeable } from "./live/swipe";
+import { useLooks, type Looks } from "./live/theme";
 import { WELCOME_DISMISSED_KEY, WELCOME_SLIDES } from "./welcomeSlides";
 
 const DEFAULT_RADIUS = 200;
@@ -26,9 +34,16 @@ const SELECTION_PALETTE = [
   "#8338EC",
   "#00BBF9",
   "#F72585",
-  "#1D3557",
+  "#B5793B",
   "#FF4CC3",
 ];
+
+const PHONE = "(max-width: 767px)";
+
+/** Apart from the page, because its clock ticks and the page's lists are long. */
+function Appearance({ city, looks }: { city: CityConfig; looks: Looks }) {
+  return <AppearanceButton city={city.live} now={useNow()} looks={looks} />;
+}
 
 export default function App() {
   const [city, setCity] = useState<CityConfig>(DEFAULT_CITY);
@@ -41,10 +56,8 @@ export default function App() {
   const [originRadius, setOriginRadius] = useState(DEFAULT_RADIUS);
   const [destinationRadius, setDestinationRadius] = useState(DEFAULT_RADIUS);
   const [showStops, setShowStops] = useState(false);
-  const [enabledModes, setEnabledModes] = useState<Set<string>>(
-    new Set(city.routeTypes),
-  );
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  /** The panel, folded to its count and the search. */
+  const [small, setSmall] = useState(false);
   const [pinModeActive, setPinModeActive] = useState(false);
   const [pinTarget, setPinTarget] = useState<"origin" | "destination">(
     "origin",
@@ -52,24 +65,28 @@ export default function App() {
   const [highlightedRouteIds, setHighlightedRouteIds] = useState<Set<string>>(
     new Set(),
   );
-  const [badgeBlink, setBadgeBlink] = useState<"found" | "empty" | null>(null);
-  const [collapsedRadiusOpen, setCollapsedRadiusOpen] = useState(false);
-  const [islandOpen, setIslandOpen] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
-  const [mapFocus, setMapFocus] = useState<{
-    token: number;
-    lat: number;
-    lng: number;
-  } | null>(null);
+  const [map, setMap] = useState<L.Map | null>(null);
   const [userLocation, setUserLocation] = useState<{
     lat: number;
     lng: number;
   } | null>(null);
-  const blinkTimer = useRef<ReturnType<typeof setTimeout>>(null);
-  const sidebarRef = useRef<HTMLElement | null>(null);
-  const [mobileSidebarStackPx, setMobileSidebarStackPx] = useState<
-    number | null
-  >(null);
+  const panel = useRef<HTMLElement>(null);
+  const swipe = useRef<ReturnType<typeof swipeable> | null>(null);
+  const looks = useLooks(city.live);
+
+  useEffect(() => {
+    if (!panel.current) return;
+    const s = swipeable(panel.current, setSmall);
+    swipe.current = s;
+    return () => s.stop();
+  }, []);
+
+  const takeMap = useCallback((made: L.Map | null) => {
+    setMap(made);
+    // The city starts in the clear part of the map, not under the panel.
+    if (made) showAt(made, made.getCenter(), clearMiddle(panel.current, false), { animate: false });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -81,7 +98,9 @@ export default function App() {
         return r.json();
       })
       .then((data: RouteData[]) => {
-        setRoutes(data);
+        // Colours as on the signs: the schedule files' own differ for some lines.
+        const { signs } = city.live;
+        setRoutes(data.map((r) => ({ ...r, color: signs?.[r.color.toLowerCase()] ?? r.color })));
         setLoading(false);
       })
       .catch((err: Error) => {
@@ -105,32 +124,14 @@ export default function App() {
     });
   }, [loading, error]);
 
-  const [isMobile, setIsMobile] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 767px)").matches,
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)");
-    const apply = () => setIsMobile(mq.matches);
-    apply();
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", apply);
-      return () => mq.removeEventListener("change", apply);
-    }
-    mq.addListener(apply);
-    return () => mq.removeListener(apply);
-  }, []);
-
-  function dismissWelcome() {
+  const dismissWelcome = useCallback(() => {
     try {
       localStorage.setItem(WELCOME_DISMISSED_KEY, "1");
     } catch {
       /* private mode */
     }
     setWelcomeOpen(false);
-  }
+  }, []);
 
   function handleCityChange(next: CityConfig) {
     if (next.id === city.id) return;
@@ -142,20 +143,28 @@ export default function App() {
     setOrigin(null);
     setDestination(null);
     setHighlightedRouteIds(new Set());
-    setEnabledModes(new Set(next.routeTypes));
     setPinModeActive(false);
     setShowStops(false);
-    setMapFocus(null);
     setUserLocation(null);
   }
 
-  function requestMapFocus(lat: number, lng: number) {
-    setMapFocus((prev) => ({
-      token: (prev?.token ?? 0) + 1,
-      lat,
-      lng,
-    }));
+  function show(lat: number, lng: number, zoom?: number) {
+    if (map) showAt(map, [lat, lng], clearMiddle(panel.current, small), { zoom });
   }
+
+  const locate = () =>
+    new Promise<string | null>((done) => {
+      if (!navigator.geolocation) return done("This browser can't share your location.");
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+          setUserLocation({ lat: coords.latitude, lng: coords.longitude });
+          show(coords.latitude, coords.longitude, 15);
+          done(null);
+        },
+        (e) => done(e.code === e.PERMISSION_DENIED ? "Location is blocked for this site. Allow it in your browser's settings." : "Couldn't find your location. Try again."),
+        { enableHighAccuracy: true, timeout: 10000 },
+      );
+    });
 
   useEffect(() => {
     if (!pinModeActive) return;
@@ -165,50 +174,6 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [pinModeActive]);
-
-  const islandAboveExpandedSheet =
-    sidebarOpen && islandOpen && selectedIds.size > 0;
-
-  useLayoutEffect(() => {
-    const el = sidebarRef.current;
-    const mq = window.matchMedia("(max-width: 767px)");
-    const needStack = mq.matches && islandAboveExpandedSheet;
-
-    if (!needStack || !el) {
-      setMobileSidebarStackPx(null);
-      return;
-    }
-
-    const apply = () => setMobileSidebarStackPx(el.offsetHeight);
-
-    apply();
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-
-    const onResize = () => {
-      if (!window.matchMedia("(max-width: 767px)").matches) {
-        setMobileSidebarStackPx(null);
-        return;
-      }
-      apply();
-    };
-    window.addEventListener("resize", onResize);
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onResize);
-    } else {
-      mq.addListener(onResize);
-    }
-
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", onResize);
-      if (typeof mq.removeEventListener === "function") {
-        mq.removeEventListener("change", onResize);
-      } else {
-        mq.removeListener(onResize);
-      }
-    };
-  }, [islandAboveExpandedSheet]);
 
   function recomputeSelection(
     orig: SelectedLocation | null,
@@ -251,10 +216,6 @@ export default function App() {
     }
 
     setSelectedIds(matchingIds);
-
-    if (blinkTimer.current) clearTimeout(blinkTimer.current);
-    setBadgeBlink(matchingIds.size > 0 ? "found" : "empty");
-    blinkTimer.current = setTimeout(() => setBadgeBlink(null), 1200);
   }
 
   function handleToggle(id: string) {
@@ -292,7 +253,7 @@ export default function App() {
     setOrigin(location);
     recomputeSelection(location, destination, originRadius, destinationRadius);
     setPinModeActive(false);
-    requestMapFocus(location.lat, location.lng);
+    show(location.lat, location.lng);
   }
 
   function handleOriginClear() {
@@ -304,7 +265,7 @@ export default function App() {
     setDestination(location);
     recomputeSelection(origin, location, originRadius, destinationRadius);
     setPinModeActive(false);
-    requestMapFocus(location.lat, location.lng);
+    show(location.lat, location.lng);
   }
 
   function handleDestinationClear() {
@@ -333,28 +294,6 @@ export default function App() {
     }
   }
 
-  function handlePinCancel() {
-    setPinModeActive(false);
-  }
-
-  if (loading) {
-    return <div className="loading-overlay">Loading route data…</div>;
-  }
-
-  if (error) {
-    return (
-      <div className="error-overlay">
-        Failed to load routes: {error}
-        <br />
-        <small>
-          Run `npm run process-gtfs` first to generate the data file.
-        </small>
-      </div>
-    );
-  }
-
-  const visibleRoutes = routes.filter((r) => enabledModes.has(r.routeType));
-
   const colorMap = new Map<string, string>();
   let paletteIndex = 0;
   for (const id of selectedIds) {
@@ -367,7 +306,10 @@ export default function App() {
     paletteIndex++;
   }
 
-  const selectedRoutes = visibleRoutes.filter((r) => selectedIds.has(r.id));
+  const selectedRoutes = city.routeTypes.flatMap((mode) =>
+    routes.filter((r) => r.routeType === mode && selectedIds.has(r.id)),
+  );
+  const showAgency = new Set(routes.map((r) => r.agency)).size > 1;
   const hasBothEndpoints = origin !== null && destination !== null;
 
   const nearestStops: NearestStop[] = [];
@@ -406,273 +348,111 @@ export default function App() {
     }
   }
 
+  const count = selectedRoutes.length;
+  const radius = origin ? originRadius : destinationRadius;
+  const title = loading
+    ? "Loading routes…"
+    : hasBothEndpoints
+      ? "No direct routes found"
+      : origin || destination
+        ? `No routes within ${radius} m`
+        : "Find routes near a place";
+  const { live } = city;
+  const { sky } = looks;
+
   return (
-    <div className="app">
-      <div
-        className={`map-wrapper${pinModeActive ? " map-wrapper--pin-mode" : ""}`}
-      >
-        <MapView
-          key={city.id}
-          selectedRoutes={selectedRoutes}
-          colorMap={colorMap}
-          highlightedRouteIds={highlightedRouteIds}
-          onHighlightRoute={handleHighlightRoute}
-          origin={origin}
-          destination={destination}
-          originRadius={originRadius}
-          destinationRadius={destinationRadius}
-          nearestStops={nearestStops}
-          showStops={showStops}
-          pinModeActive={pinModeActive}
-          pinStyle={window.innerWidth < 768 ? "center" : "click"}
-          onPinConfirm={handlePinConfirm}
-          onPinCancel={handlePinCancel}
-          center={city.center}
-          defaultZoom={city.defaultZoom}
-          sidebarOpen={sidebarOpen}
-          mapFocus={mapFocus}
-          userLocation={userLocation}
-          onUserLocation={(lat, lng) => setUserLocation({ lat, lng })}
-        />
-      </div>
-      <aside
-        ref={sidebarRef}
-        className={`sidebar${sidebarOpen ? "" : " sidebar--minimized"}`}
-      >
-        <div className="sidebar-header">
-          <button
-            className="sidebar-toggle"
-            onClick={() => {
-              setSidebarOpen((v) => !v);
-              setCollapsedRadiusOpen(false);
-              setIslandOpen(false);
-            }}
-            aria-label={sidebarOpen ? "Minimize panel" : "Expand panel"}
-            title={sidebarOpen ? "Minimize panel" : "Expand panel"}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 18 18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            >
-              <rect x="1.5" y="1.5" width="15" height="15" rx="3" />
-              <line x1="7" y1="1.5" x2="7" y2="16.5" />
-            </svg>
-          </button>
-          <span
-            className={`sidebar-badge-count${selectedIds.size > 0 ? " sidebar-badge-count--has-selection" : ""}${badgeBlink === "found" ? " badge-blink-found" : badgeBlink === "empty" ? " badge-blink-empty" : ""}${selectedIds.size > 0 ? " sidebar-badge-count--clickable" : ""}${islandOpen && selectedIds.size > 0 ? " sidebar-badge-count--active" : ""}`}
-            onClick={
-              selectedIds.size > 0
-                ? () => {
-                    if (!isMobile) return;
-                    if (islandOpen && !sidebarOpen) {
-                      setIslandOpen(false);
-                    } else {
-                      setSidebarOpen(false);
-                      setIslandOpen(true);
-                    }
-                  }
-                : undefined
-            }
-          >
-            {`${selectedIds.size} route${selectedIds.size !== 1 ? "s" : ""}`}
-          </span>
-          <div className="city-switcher">
-            {CITY_LIST.map((c) => (
-              <button
-                key={c.id}
-                className={`city-switcher-btn${c.id === city.id ? " city-switcher-btn--active" : ""}`}
-                onClick={() => handleCityChange(c)}
-              >
-                {c.name}
-              </button>
-            ))}
-          </div>
-          {sidebarOpen && (
-            <button
-              type="button"
-              className="sidebar-header-logo-btn"
-              onClick={() => setWelcomeOpen(true)}
-              title="Open welcome tour"
-              aria-label="Open welcome tour"
-            >
-              <img
-                src={`${import.meta.env.BASE_URL}logo_med.svg`}
-                alt="Routely"
-                className="sidebar-header-logo"
-              />
-            </button>
-          )}
-          {!sidebarOpen && (
-            <>
-              <button
-                className={`collapsed-pin-btn${pinModeActive ? " collapsed-pin-btn--active" : ""}`}
-                onClick={() => {
-                  if (pinModeActive) {
-                    setPinModeActive(false);
-                  } else {
-                    setPinTarget("origin");
-                    setPinModeActive(true);
-                  }
-                }}
-                title={pinModeActive ? "Cancel pin" : "Drop a pin"}
-                aria-label={
-                  pinModeActive ? "Cancel pin" : "Drop a pin on the map"
-                }
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
-                  <circle cx="12" cy="9" r="2.5" />
-                </svg>
-              </button>
-              <div className="collapsed-radius-wrapper">
-                <button
-                  className={`collapsed-radius-btn${collapsedRadiusOpen ? " collapsed-radius-btn--open" : ""}`}
-                  onClick={() => setCollapsedRadiusOpen((v) => !v)}
-                  title={`Search radius: ${originRadius}m`}
-                  aria-label={`Adjust radius (${originRadius}m)`}
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 14 14"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  >
-                    <circle cx="7" cy="7" r="5.5" />
-                    <circle cx="7" cy="7" r="2" />
-                  </svg>
-                </button>
-                {collapsedRadiusOpen && !islandOpen && (
-                  <div className="collapsed-radius-popover">
-                    <div className="collapsed-radius-popover-section">
-                      <span className="collapsed-radius-popover-label">
-                        Origin
-                      </span>
-                      <RadiusControl
-                        radius={originRadius}
-                        onChange={handleOriginRadiusChange}
-                      />
-                    </div>
-                    {destination && (
-                      <div className="collapsed-radius-popover-section">
-                        <span className="collapsed-radius-popover-label">
-                          Destination
-                        </span>
-                        <RadiusControl
-                          radius={destinationRadius}
-                          onChange={handleDestinationRadiusChange}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+    <div className="live routes" style={{ "--line-number": live.numbers.line, "--route-number": live.numbers.route } as CSSProperties}>
+      <MapView
+        key={city.id}
+        selectedRoutes={selectedRoutes}
+        colorMap={colorMap}
+        highlightedRouteIds={highlightedRouteIds}
+        onHighlightRoute={handleHighlightRoute}
+        origin={origin}
+        destination={destination}
+        originRadius={originRadius}
+        destinationRadius={destinationRadius}
+        nearestStops={nearestStops}
+        showStops={showStops}
+        pinModeActive={pinModeActive}
+        pinStyle={window.matchMedia(PHONE).matches ? "center" : "click"}
+        onPinConfirm={handlePinConfirm}
+        onPinCancel={() => setPinModeActive(false)}
+        center={city.center}
+        defaultZoom={city.defaultZoom}
+        looks={looks}
+        map={map}
+        onMap={takeMap}
+        userLocation={userLocation}
+      />
+      {sky && (sky.rain > 0 || sky.snow > 0) && <Falling rain={sky.rain} snow={sky.snow} dark={looks.theme === "dark"} />}
+      <Credits city={city} />
+      <header className="top">
+        <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>
+        <div className="cities" role="group" aria-label="City">
+          {CITY_LIST.map((c) => (
+            <button key={c.id} type="button" aria-pressed={c === city} onClick={() => handleCityChange(c)}>{c.name}</button>
+          ))}
         </div>
-        <div className="sidebar-body">
+        <Appearance city={city} looks={looks} />
+      </header>
+      <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
+        <div className="grip" aria-hidden />
+        <button type="button" className="fold" aria-expanded={!small} aria-label={small ? "Show all details" : "Show less"} title={small ? "Show all details" : "Show less"} onClick={() => swipe.current?.toggle()}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 15 6-6 6 6" /></svg>
+        </button>
+        <div className="page">
+          <h1 className={count ? "count" : undefined}>
+            {count ? <><b>{count}</b> {hasBothEndpoints ? "connecting " : ""}route{count === 1 ? "" : "s"}{hasBothEndpoints ? "" : " selected"}</> : title}
+          </h1>
+          <LocationSearchPair
+            key={city.id}
+            origin={origin}
+            destination={destination}
+            originRadius={originRadius}
+            destinationRadius={destinationRadius}
+            onOriginSelect={handleOriginSelect}
+            onOriginClear={handleOriginClear}
+            onDestinationSelect={handleDestinationSelect}
+            onDestinationClear={handleDestinationClear}
+            onOriginRadiusChange={handleOriginRadiusChange}
+            onDestinationRadiusChange={handleDestinationRadiusChange}
+            pinModeActive={pinModeActive}
+            pinTarget={pinTarget}
+            onPinClick={(target) => {
+              if (target) setPinTarget(target);
+              setPinModeActive(target !== null);
+              // Phones: the pin needs the map more than the lists.
+              if (target && window.matchMedia(PHONE).matches) setSmall(true);
+            }}
+            bbox={city.bbox}
+          />
+          {error && <p className="note" role="alert">Couldn't load the routes ({error}). Reload the page to try again.</p>}
+          {count > 0 && (
+            <SelectedRoutes
+              routes={selectedRoutes}
+              highlightedRouteIds={highlightedRouteIds}
+              colorMap={colorMap}
+              onHighlightRoute={handleHighlightRoute}
+              onClearAll={handleClearAll}
+              showStops={showStops}
+              onToggleShowStops={() => setShowStops((s) => !s)}
+              showAgency={showAgency}
+            />
+          )}
           <RouteList
-            routes={visibleRoutes}
+            key={`${city.id} list`}
+            routes={routes}
             selectedIds={selectedIds}
             colorMap={colorMap}
             onToggle={handleToggle}
-            hasBothEndpoints={hasBothEndpoints}
-            availableModes={city.routeTypes}
-            locationSearch={
-              <LocationSearchPair
-                origin={origin}
-                destination={destination}
-                originRadius={originRadius}
-                destinationRadius={destinationRadius}
-                onOriginSelect={handleOriginSelect}
-                onOriginClear={handleOriginClear}
-                onDestinationSelect={handleDestinationSelect}
-                onDestinationClear={handleDestinationClear}
-                onOriginRadiusChange={handleOriginRadiusChange}
-                onDestinationRadiusChange={handleDestinationRadiusChange}
-                pinModeActive={pinModeActive}
-                pinTarget={pinTarget}
-                onPinClick={(target) => {
-                  if (target === null) {
-                    setPinModeActive(false);
-                  } else {
-                    setPinTarget(target);
-                    setPinModeActive(true);
-                    if (window.innerWidth < 768) setSidebarOpen(false);
-                  }
-                }}
-                bbox={city.bbox}
-              />
-            }
+            showAgency={showAgency}
+            modes={city.routeTypes}
           />
         </div>
-      </aside>
-      <div
-        className={`selected-island${islandOpen && (!sidebarOpen || selectedIds.size > 0) ? " selected-island--open" : ""}${sidebarOpen && !(islandOpen && selectedIds.size > 0) ? " selected-island--sidebar-open" : ""}${islandAboveExpandedSheet ? " selected-island--above-expanded-sidebar" : ""}`}
-        style={
-          mobileSidebarStackPx != null && islandAboveExpandedSheet
-            ? {
-                bottom: `calc(var(--panel-margin) + ${mobileSidebarStackPx}px + 8px)`,
-              }
-            : undefined
-        }
-      >
-        {collapsedRadiusOpen && islandOpen && (
-          <div className="collapsed-radius-popover collapsed-radius-popover--above-island">
-            <div className="collapsed-radius-popover-section">
-              <span className="collapsed-radius-popover-label">Origin</span>
-              <RadiusControl
-                radius={originRadius}
-                onChange={handleOriginRadiusChange}
-              />
-            </div>
-            {destination && (
-              <div className="collapsed-radius-popover-section">
-                <span className="collapsed-radius-popover-label">
-                  Destination
-                </span>
-                <RadiusControl
-                  radius={destinationRadius}
-                  onChange={handleDestinationRadiusChange}
-                />
-              </div>
-            )}
-          </div>
-        )}
-        <SelectedIsland
-          routes={visibleRoutes}
-          modes={city.routeTypes}
-          selectedIds={selectedIds}
-          highlightedRouteIds={highlightedRouteIds}
-          colorMap={colorMap}
-          onToggle={handleToggle}
-          onHighlightRoute={handleHighlightRoute}
-          onClearAll={handleClearAll}
-          showStops={showStops}
-          onToggleShowStops={() => setShowStops((s) => !s)}
-          hasBothEndpoints={hasBothEndpoints}
-          badgeBlink={badgeBlink}
-          allowHeaderCollapse={!isMobile}
-        />
-      </div>
-      {welcomeOpen ? (
-        <WelcomeModal slides={WELCOME_SLIDES} onDismiss={dismissWelcome} />
-      ) : null}
+      </main>
+      <MapDock locate={locate} zoom={(by) => map?.setZoom(map.getZoom() + by)} onHelp={() => setWelcomeOpen(true)} />
+      {welcomeOpen && <WelcomeModal slides={WELCOME_SLIDES} onDismiss={dismissWelcome} note="Map data © OpenStreetMap contributors" />}
     </div>
   );
 }

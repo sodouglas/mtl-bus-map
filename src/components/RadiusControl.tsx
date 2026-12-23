@@ -24,7 +24,7 @@ export function RadiusControl({ radius, onChange }: Props) {
         value={radius}
         onChange={handleSlider}
       />
-      <span className="radius-control-value">{radius}m</span>
+      <span className="radius-control-value">{radius} m</span>
     </div>
   );
 }

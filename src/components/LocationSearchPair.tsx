@@ -60,7 +60,7 @@ export function LocationSearchPair({
   };
 
   return (
-    <div className="lsp" ref={containerRef}>
+    <div className="lsp keep" ref={containerRef}>
       <RouteIndicator
         expanded={expanded}
         onToggle={toggle}
@@ -83,7 +83,9 @@ export function LocationSearchPair({
             />
             {onPinClick && (
               <button
-                className={`pin-location-btn${pinModeActive && pinTarget === "origin" ? " pin-location-btn--active" : ""}`}
+                type="button"
+                className="tool"
+                aria-pressed={pinModeActive && pinTarget === "origin"}
                 onClick={() => onPinClick(pinModeActive && pinTarget === "origin" ? null : "origin")}
                 title={pinModeActive && pinTarget === "origin" ? "Cancel pin" : "Pin a location"}
                 aria-label={pinModeActive && pinTarget === "origin" ? "Cancel pin" : "Pin origin location"}
@@ -95,7 +97,9 @@ export function LocationSearchPair({
               </button>
             )}
             <button
-              className={`lsp-radius-btn${originRadiusExpanded ? " lsp-radius-btn--open" : ""}`}
+              type="button"
+              className="tool"
+              aria-pressed={originRadiusExpanded}
               onClick={() => setOriginRadiusExpanded((v) => !v)}
               title={`Search radius: ${originRadius}m`}
               aria-label={`Adjust origin radius (${originRadius}m)`}
@@ -125,7 +129,9 @@ export function LocationSearchPair({
                 />
                 {onPinClick && (
                   <button
-                    className={`pin-location-btn${pinModeActive && pinTarget === "destination" ? " pin-location-btn--active" : ""}`}
+                    type="button"
+                className="tool"
+                aria-pressed={pinModeActive && pinTarget === "destination"}
                     onClick={() => onPinClick(pinModeActive && pinTarget === "destination" ? null : "destination")}
                     title={pinModeActive && pinTarget === "destination" ? "Cancel pin" : "Pin a location"}
                     aria-label={pinModeActive && pinTarget === "destination" ? "Cancel pin" : "Pin destination location"}
@@ -137,7 +143,9 @@ export function LocationSearchPair({
                   </button>
                 )}
                 <button
-                  className={`lsp-radius-btn${destRadiusExpanded ? " lsp-radius-btn--open" : ""}`}
+                  type="button"
+              className="tool"
+              aria-pressed={destRadiusExpanded}
                   onClick={() => setDestRadiusExpanded((v) => !v)}
                   title={`Search radius: ${destinationRadius}m`}
                   aria-label={`Adjust destination radius (${destinationRadius}m)`}
@@ -152,7 +160,7 @@ export function LocationSearchPair({
                 <RadiusControl radius={destinationRadius} onChange={onDestinationRadiusChange} />
               )}
             </div>
-            <button className="lsp-remove-dest" onClick={removeDestination}>
+            <button className="lsp-more" onClick={removeDestination}>
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                 <line x1="2" y1="5" x2="8" y2="5" />
               </svg>
@@ -160,7 +168,7 @@ export function LocationSearchPair({
             </button>
           </>
         ) : (
-          <button className="lsp-add-dest" onClick={toggle}>
+          <button className="lsp-more" onClick={toggle}>
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
               <line x1="5" y1="1" x2="5" y2="9" />
               <line x1="1" y1="5" x2="9" y2="5" />

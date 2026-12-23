@@ -37,7 +37,7 @@ export const WELCOME_SLIDES: WelcomeSlide[] = [
     body: "Search for a place or drop a pin, and Routely draws the whole of every transit line passing within a circle around it (200 m to start).",
     image: shot(
       "nearby",
-      "Montreal map with a starting point set at Mont-Royal station and the full paths of the metro and bus lines that pass nearby drawn across the city.",
+      "Montréal map with a starting point set at Mont-Royal station and the full paths of the metro and bus lines that pass nearby drawn across the city.",
     ),
   },
   {
@@ -46,7 +46,7 @@ export const WELCOME_SLIDES: WelcomeSlide[] = [
     body: "You get only the single lines that pass near both ends. Routely does not plan transfers, so an empty list does not mean you can't get there.",
     image: shot(
       "direct",
-      "Metro and bus lines running between two places in Montreal, with a list headed “5 connecting routes” that begins with metro line 2.",
+      "Metro and bus lines running between two places in Montréal, with a panel headed “5 connecting routes”.",
     ),
   },
   {
