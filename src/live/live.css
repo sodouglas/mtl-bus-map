@@ -1,3 +1,14 @@
+/* Montréal's numbers: Mukta, grown to the height of Geist's digits and given its line metrics, so that every badge size and position works for both. */
+@font-face {
+  font-family: "Mukta Signs";
+  font-weight: 700;
+  src: url("@fontsource/mukta/files/mukta-latin-700-normal.woff2") format("woff2");
+  size-adjust: 112.7%;
+  ascent-override: 89.2%;
+  descent-override: 26.2%;
+  line-gap-override: 0%;
+}
+
 /* After Vercel's Geist, dark or light: flat neutral greys, thin lines instead of shadows, and the line's colour as the only accent. */
 :root {
   --ink: #ededed;
@@ -106,8 +117,8 @@ h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
 .back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back:hover { color: var(--ink); }
 
-.badge { display: inline-block; background: var(--c); color: var(--on); min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font: 700 15px/20px "Roboto Condensed", "Geist Variable", system-ui, sans-serif; letter-spacing: 0; }
-.badge--subway { min-width: 20px; padding-inline: 0; border-radius: 99px; font: 700 13px/20px "Geist Variable", system-ui, sans-serif; }
+.badge { display: inline-block; background: var(--c); color: var(--on); min-width: 38px; padding: 0 6px; border-radius: 4px; text-align: center; font: 700 15px/20px var(--route-number); letter-spacing: 0; }
+.badge--subway { min-width: 20px; padding-inline: 0; border-radius: 99px; font: 700 13px/20px var(--line-number); }
 .badge--night { padding: 0 3px; background: #fff; color: var(--c); box-shadow: 0 0 0 1px var(--c) inset; }
 .badge--night::after { content: ""; display: inline-block; width: 0.5em; height: 0.5em; margin-left: 1px; vertical-align: 0.28em; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7 0a10 10 0 1 0 13 13A10 10 0 0 1 7 0z'/%3E%3C/svg%3E") center / contain no-repeat; }
 h1 .badge { line-height: 24px; }
@@ -119,7 +130,12 @@ h1 .badge--subway { min-width: 24px; font-size: 15px; line-height: 24px; }
 .sign i { width: 10px; border-radius: 2px; background: var(--c); color: #fff; font-style: normal; font-size: 8px; line-height: 10px; }
 .sign--night > :last-child { background: var(--c); color: #fff; }
 .sign--night i { background: #fff; color: var(--c); }
-h1:has(.sign) { display: flex; align-items: center; gap: 10px; }
+/* STM's stop sign: the direction small under the number, in the same plate. Larger than on the real one, to stay readable. */
+.plate { flex: none; min-width: 50px; padding: 1px 6px 3px; font-size: 20px; line-height: 21px; }
+.plate small { display: block; font-size: 11px; line-height: 11px; text-align: right; text-transform: uppercase; }
+h1 .plate { min-width: 0; margin: 0; font-size: 24px; line-height: 25px; }
+h1 .plate small { font-size: 13px; line-height: 13px; }
+h1:has(.sign, .plate) { display: flex; align-items: center; gap: 10px; }
 h1 .sign { font-size: 11px; line-height: 16px; }
 h1 .sign .badge { font-size: 24px; line-height: 28px; }
 .lines { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 6px; vertical-align: 1px; }

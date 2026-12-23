@@ -32,10 +32,10 @@ const ONE_NAME: Record<string, string> = { Bloor: "Bloor-Yonge", Yonge: "Bloor-Y
 export const stationName = (name: string) => name.replace(/ - .*Platform.*$/i, "").replace(/ Station$/i, "");
 
 /** "East - 504 King towards Broadview Station" → where it goes, without repeating the route. */
-/** What a stop's sign says above the destination: "West - 94A Wellesley towards Ossington Station" is 94A, Westbound. */
+/** What a stop's sign says above the destination: "West - 94A Wellesley towards Ossington Station" is 94A, West. */
 export function signOf(head: string): { number: string | null; way: string | null } {
   const [, way, number] = /^(North|South|East|West)\b(?: - (\d+[A-Z]?)\b)?/.exec(head) ?? [];
-  return { number: number ?? null, way: way ? `${way}bound` : null };
+  return { number: number ?? null, way: way ?? null };
 }
 
 export const headed = (v: { pattern: Pick<Live["pattern"], "head"> }) => v.pattern.head.split(" towards ").pop()!.replace(/ Station$/, "");

@@ -58,9 +58,20 @@ function Badge({ route, number }: { route: NetworkRoute; number?: string | null 
   );
 }
 
-/** Number above direction, like the marker on a stop. Trains go by their last station instead. */
-function Sign({ route, head }: { route: NetworkRoute; head: string }) {
-  const { number, way } = signOf(head);
+/** A direction as the city's agency says it: "Northbound" in Toronto, "North" in Montréal. Trains have none. */
+function wayOf(city: City, head: string): string | null {
+  const { way } = signOf(head);
+  return way && way + (city.bound ?? "");
+}
+
+/** STM's stop signs are only in French. */
+const FRENCH: Record<string, string> = { North: "Nord", South: "Sud", East: "Est", West: "Ouest" };
+
+/** Number above direction, like the marker on a stop: in a strip in Toronto, in the number's own plate in Montréal. Trains go by their last station instead. */
+function Sign({ city, route, head }: { city: City; route: NetworkRoute; head: string }) {
+  const { number, way: compass } = signOf(head);
+  const way = wayOf(city, head);
+  if (compass && !city.bound) return <span className="badge plate" style={paint(route)}>{number ?? route.short}<small lang="fr">{FRENCH[compass]}</small></span>;
   const badge = <Badge route={route} number={number} />;
   return way ? <span className={`sign${route.night ? " sign--night" : ""}`} style={paint(route)}>{badge}<span><i aria-hidden>{way[0]}</i>{way}</span></span> : badge;
 }
@@ -279,7 +290,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
 
   const label = (dir: number) => {
     const head = p.all.find((v) => v.pattern.dir === dir)?.pattern.head ?? p.heads?.[dir];
-    return head ? (signOf(head).way ?? `To ${headed({ pattern: { head } })}`) : `Direction ${dir + 1}`;
+    return head ? (wayOf(p.city, head) ?? `To ${headed({ pattern: { head } })}`) : `Direction ${dir + 1}`;
   };
   const timed = hasSchedule(route);
   const agency = agencyOf(p.city, route.id).name;
@@ -364,7 +375,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
             return (
               <li key={`${g.route.id} ${g.head}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: g.route.id, trip: g.next[0].v.trip, stop: g.next[0].stop })}>
-                  <Sign route={g.route} head={g.next[0].v.pattern.head} />
+                  <Sign city={p.city} route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
                     <small>{live && g.next[0].v.scheduled && "Scheduled, "}{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live && !g.next[0].v.scheduled ? "no other in the feed yet" : "no other in the next 45 min"}</small>
@@ -462,7 +473,7 @@ export function TripPanel(p: Shared & {
   return (
     <>
       {back}
-      <h1><Sign route={route} head={v.pattern.head} /> to {headed(v)}</h1>
+      <h1><Sign city={p.city} route={route} head={v.pattern.head} /> to {headed(v)}</h1>
 
       {p.chosen && (
         <section className="hero">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
 import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cities";
@@ -270,7 +270,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   const color = route?.color ?? "var(--ink)";
 
   return (
-    <div className="live">
+    <div className="live" style={{ "--line-number": city.numbers.line, "--route-number": city.numbers.route } as CSSProperties}>
       <div className="map" ref={box} aria-label={`3D map of ${city.name} transit`} />
       <header className="top" ref={top}>
         <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>

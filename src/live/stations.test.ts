@@ -28,7 +28,7 @@ test("the street stop outside a station stays its own place", () => {
 });
 
 test("a destination gives the sign's number and direction", () => {
-  assert.deepEqual(signOf("West - 94A Wellesley towards Ossington Station"), { number: "94A", way: "Westbound" });
+  assert.deepEqual(signOf("West - 94A Wellesley towards Ossington Station"), { number: "94A", way: "West" });
   assert.deepEqual(signOf("Yonge-University Line towards Finch Station"), { number: null, way: null });
   assert.deepEqual(signOf("Northcliffe"), { number: null, way: null });
 });
