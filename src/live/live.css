@@ -186,8 +186,10 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .around { min-height: 300px; }
 /* One line each, so that more fit: a long stop name gives way, its distance doesn't. */
 .around .from { display: flex; gap: 8px; white-space: nowrap; }
+.around .badge { flex: none; min-width: 42px; font-size: 17px; line-height: 24px; }
+.around .badge--subway { min-width: 24px; margin: 0 9px; font-size: 14px; }
+.around .to { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .from > :first-child { overflow: hidden; text-overflow: ellipsis; }
-.around .sign { min-width: 80px; }
 .panel .list + h2 { margin-top: 0; }
 .modes + .alerts { margin-top: 0; }
 .modes + .alerts > :first-child { border-top: 0; }
@@ -200,6 +202,8 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .modes i { width: 8px; height: 8px; background: var(--c); }
 /* Hollow: running, but not on the map until you zoom in or pick it. */
 .modes .off { background: none; box-shadow: 0 0 0 1.5px var(--c) inset; }
+/* Up close the city's totals mean nothing, so it is one line of words. */
+.modes--local button { min-height: var(--control); }
 .modes [aria-pressed="true"] { background: var(--raised); }
 .modes [aria-pressed="true"] span { color: var(--ink); }
 /* Never the grey of the chosen one: a phone keeps the hover on the last button tapped, so two would look chosen. */

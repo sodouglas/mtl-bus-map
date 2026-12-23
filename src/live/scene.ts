@@ -8,7 +8,7 @@ import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
 import { NEAR, isLocal, nearness } from "./nearness";
-import { asSigned, headed, repeats, signOf, type Place } from "./stations";
+import { asSigned, cornerKey, cornerOf, headed, repeats, signOf, type Place } from "./stations";
 import { trainOf, type City } from "./cities";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
@@ -96,6 +96,8 @@ const LIGHTING = 0.3;
 /** How far other vehicles fade while a route is lit, and how much of the ground's colour covers the streets and other lines. */
 const FADED = 0.4;
 const VEIL = 0.3;
+/** The same for vehicles that "Around here" doesn't list. */
+const PASSING = 0.7;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
 const REREAD = 30;
 const PATIENCE = 0.6;
@@ -149,6 +151,8 @@ export class Scene {
   /** While a stop is open: the routes that serve it. Other buses and streetcars step aside. */
   private serving: Set<string> | null = null;
   private inView = "";
+  /** The vehicles that "Around here" lists. The others have gone by or go elsewhere, so they lose their numbers and fade. */
+  private catches: Set<string> | null = null;
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
@@ -252,7 +256,7 @@ export class Scene {
 
   private setup(): void {
     const empty = lines([]);
-    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
+    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit", "catch-stops"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const look = LAYERS[this.theme];
@@ -271,6 +275,7 @@ export class Scene {
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
     dot("live-stops", "stops", 15);
     dot("focus-stops", "focus-stops", 11.5);
+    dot("catch-stops", "catch-stops", 13);
     this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
@@ -281,6 +286,8 @@ export class Scene {
       this.map.addLayer({ id, type: "symbol", source, minzoom, layout: { ...beside, "text-field": ["get", "label"], "text-font": ["Geist Regular"], "text-size": 11.5 }, paint: lettering });
     stopName("live-stop-names", "stops", 16);
     stopName("focus-stop-names", "focus-stops", 13);
+    stopName("catch-stop-names", "catch-stops", 13);
+    this.map.setLayoutProperty("catch-stop-names", "text-font", ["Geist SemiBold"]);
     // Only where lines meet. Elsewhere the station sits on its line's colour, and its number would look like one more train.
     const plate = (...rest: unknown[]) => ["case", [">", ["get", "lines"], 1], ["format", ["get", "name"], {}, "\n", {}, ["image", ["get", "badges"]], {}, ...rest], ["format", ["get", "name"], {}, ...rest]];
     this.map.addLayer({
@@ -323,7 +330,7 @@ export class Scene {
       }
       const look = LAYERS[theme];
       for (const id of ["network-bed", "focus-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
-      for (const id of ["live-stop-names", "focus-stop-names", "station-names"]) {
+      for (const id of ["live-stop-names", "focus-stop-names", "catch-stop-names", "station-names"]) {
         this.map.setPaintProperty(id, "text-color", look.name);
         this.map.setPaintProperty(id, "text-halo-color", look.halo);
       }
@@ -441,6 +448,24 @@ export class Scene {
       this.tellNear();
       this.filterStations();
       for (const id of ["network-bed", "network-core"]) this.map.setLayoutProperty(id, "visibility", this.linesShown() ? "visible" : "none");
+    });
+  }
+
+  /** `stops` are named on the map; every other stop steps back to a faint dot. */
+  setCatches(catches: { trips: string[]; stops: Place[] } | null): void {
+    this.catches = catches && new Set(catches.trips);
+    this.whenReady(() => {
+      // A station has its own label already.
+      const stops = (catches?.stops ?? []).filter((p) => !p.station);
+      const names = new Set<string>();
+      this.source("catch-stops").setData(lines(stops.map((p) => {
+        const label = names.has(cornerKey(p)) ? "" : cornerOf(p);
+        names.add(cornerKey(p));
+        return point([p.lon, p.lat], { id: p.id, label });
+      })));
+      for (const name of ["circle-opacity", "circle-stroke-opacity"] as const) this.map.setPaintProperty("live-stops", name, catches ? 0.3 : 1);
+      this.map.setLayerZoomRange("live-stop-names", catches ? 17 : 16, 24);
+      this.map.triggerRepaint();
     });
   }
 
@@ -679,13 +704,14 @@ export class Scene {
   }
 
   showMe(at: { lon: number; lat: number }): void {
-    this.closeUp(at);
+    // Wide enough to see what is a few minutes away.
+    this.closeUp(at, 14.9);
   }
 
-  private closeUp(at: { lon: number; lat: number }): void {
+  private closeUp(at: { lon: number; lat: number }, zoom = 15.6): void {
     this.setCamera("free");
     const { top, bottom, left, right } = this.padding();
-    this.glide({ center: [at.lon, at.lat], zoom: 15.6, pitch: 50, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
+    this.glide({ center: [at.lon, at.lat], zoom, pitch: CITY_ANGLE.pitch, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
   }
 
   setCamera(c: Camera): void {
@@ -696,6 +722,8 @@ export class Scene {
     this.landsAt = null;
     this.followZoom = FOLLOW.zoom;
     this.onCamera(c);
+    // Buildings give a ride its sense of place. Looking around, they only stand in front of the streets.
+    this.whenReady(() => this.map.setPaintProperty("buildings", "fill-extrusion-opacity", c === "ride" ? 0.6 : 0.25));
     this.map.triggerRepaint();
   }
 
@@ -777,6 +805,7 @@ export class Scene {
     const r = this.routes.get(route);
     if (!r || (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus && lift === 1)) return null;
     const round = mode === "subway";
+    if (this.catches && !round && !this.focus && lift === 1 && !this.catches.has(trip)) return null;
     const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
     const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: r.short, color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
     // The one pointed at goes over the rest.
@@ -810,14 +839,17 @@ export class Scene {
         if (!grown) continue;
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
-        const { faded, lift } = this.stands(m.route, m.trip);
+        const stands = this.stands(m.route, m.trip);
+        const { lift } = stands;
+        const passing = this.catches && lift === 1 && !this.catches.has(m.trip);
+        const faded = passing ? 1 : stands.faded;
         const [long, slim] = this.least(m.mode, lift);
         const length = Math.max(n * len, long * mpp) * grown;
         const width = Math.max(wide, slim * mpp) * grown;
         const tall = height * Math.min(width / wide, 6);
         const turn = (m.bearing * Math.PI) / 180;
         const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];
-        const color = this.fadedColor(m.color, faded);
+        const color = passing ? mix(m.color, LAYERS[this.theme].fade, PASSING) : this.fadedColor(m.color, faded);
         // Its route's shape isn't loaded here, so a streetcar's sections stay in a straight line.
         for (let i = 0; i < n; i++) {
           const k = 1 - (2 * i + 1) / n;
@@ -1021,7 +1053,7 @@ export class Scene {
   }
 
   private fade(place: Place, gone: boolean): void {
-    for (const source of ["stops", "focus-stops", "station-names"]) this.map.setFeatureState({ source, id: place.id }, { gone });
+    for (const source of ["stops", "focus-stops", "catch-stops", "station-names"]) this.map.setFeatureState({ source, id: place.id }, { gone });
   }
 
   private badge(r: NetworkRoute, number: string | null = null): HTMLElement {
@@ -1093,7 +1125,7 @@ export class Scene {
     let least = Infinity;
     for (const side of SIDES) {
       const { x, y, w, h } = this.boxAt(place, side);
-      const hits = new Set(this.map.queryRenderedFeatures([[x, y], [x + w, y + h]], { layers: ["pin", "station-names", "stations", "live-stops", "live-stop-names", "focus-stops", "focus-stop-names"] }).map((f) => `${f.layer.id} ${f.properties.id}`));
+      const hits = new Set(this.map.queryRenderedFeatures([[x, y], [x + w, y + h]], { layers: ["pin", "station-names", "stations", "live-stops", "live-stop-names", "focus-stops", "focus-stop-names", "catch-stops", "catch-stop-names"] }).map((f) => `${f.layer.id} ${f.properties.id}`));
       const own = [...hits].filter((k) => k.endsWith(` ${place.id}`)).length;
       const cost = hits.size - own + 100 * this.blocked(place, side);
       if (cost < least) [best, least] = [side, cost];
@@ -1123,7 +1155,7 @@ export class Scene {
 
   private stopAt(point: maplibregl.Point): string | null {
     if (!this.ready) return null;
-    const hit = this.map.queryRenderedFeatures([[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]], { layers: ["station-names", "stations", "live-stops", "focus-stops"] })[0];
+    const hit = this.map.queryRenderedFeatures([[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]], { layers: ["station-names", "stations", "catch-stops", "live-stops", "focus-stops"] })[0];
     return hit ? String(hit.properties.id) : null;
   }
 

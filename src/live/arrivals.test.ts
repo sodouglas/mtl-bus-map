@@ -28,9 +28,9 @@ test("nothing leaves from a trip's last stop", () => {
   assert.deepEqual(arrivalsAt(at("c"), lives, NOW), []);
 });
 
-test("around a place, each destination is listed once, at the nearest stop", () => {
+test("around a place, each direction is listed once, at the nearest stop", () => {
   const rows = arrivalsAround([at("b"), at("a"), at("c")], lives, NOW, () => 0);
-  assert.deepEqual(rows.map((r) => [r.place.id, r.head]), [["b", "Villa-Maria"]]);
+  assert.deepEqual(rows.map((r) => [r.place.id, r.heads]), [["b", ["Villa-Maria"]]]);
 });
 
 test("around a place, the soonest one the rider can walk to comes first", () => {

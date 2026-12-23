@@ -157,3 +157,9 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
   // Stations first, so searching a name finds the station before the bus stops outside it.
   return { list: [...stations, ...list], byStop };
 }
+
+/** A stop's name without the side of the street, for when the direction of travel says it. */
+export const cornerOf = (p: Pick<Place, "name">) => p.name.replace(/ (North|South|East|West) Side$/, "");
+
+/** The same for every stop at one corner, whichever street its name puts first. */
+export const cornerKey = (p: Pick<Place, "name">) => cornerOf(p).split(/ at | \/ /).sort().join(" ");

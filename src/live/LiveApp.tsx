@@ -5,7 +5,7 @@ import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cit
 import { arrivals, loadNetwork, loadStops, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
-import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
+import { CityPanel, type Catches, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
 import { Dock } from "./Dock";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
 import { toPlaces, type Place } from "./stations";
@@ -48,6 +48,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   const [near, setNear] = useState<Mode[]>(["subway"]);
   /** The middle of the map while it shows a few streets, or null while it shows the city. */
   const [here, setHere] = useState<[number, number] | null>(null);
+  /** What "Around here" lists. */
+  const [catches, setCatches] = useState<Catches | null>(null);
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
@@ -131,6 +133,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   const opened = view.kind === "stop" ? byStop.get(view.stop) : undefined;
   const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
   useEffect(() => scene?.setShown(mode, opened ? [...opened.routes, ...opened.outside] : null), [scene, mode, opened]);
+
+  useEffect(() => scene?.setCatches(catches && { trips: catches.trips, stops: catches.stops.flatMap((id) => byStop.get(id) ?? []) }), [scene, catches, byStop]);
 
   // The main agency's buses and streetcars. The others' trains are placed by `lives`.
   const vehicles = feeds.data[`/${main.id}/vehicles`] as Snapshot<VehicleRow> | undefined;
@@ -309,7 +313,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         {error ? (
           <p className="note" role="alert">{error}</p>
         ) : view.kind === "city" ? (
-          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} near={near} here={here} feeds={feeds} folded={small} only={only} setOnly={setOnly} query={query} setQuery={setQuery} open={() => setFolds((f) => ({ ...f, city: false }))} ready={ready} />
+          <CityPanel {...shared} routes={routes} places={places} vehicles={vehicles} lives={lives} near={near} here={here} feeds={feeds} onCatches={setCatches} only={only} setOnly={setOnly} query={query} setQuery={setQuery} open={() => setFolds((f) => ({ ...f, city: false }))} ready={ready} />
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (

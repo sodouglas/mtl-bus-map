@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StopRow } from "../../shared/liveTypes.ts";
-import { asSigned, repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
+import { cornerKey, cornerOf, asSigned, repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
 
 const rows: StopRow[] = [
   ["10", "Spadina Station", -79.404, 43.6672, ["510"]],
@@ -70,4 +70,10 @@ test("two sides of one street are named once", () => {
 test("the REM's branches are listed as line A, once", () => {
   const route = (id: string, short: string) => ({ id, short, name: "", mode: "subway" as const, color: "#73a400", lines: [] });
   assert.deepEqual(asSigned([route("RS1", "A4"), route("RS2", "A1"), route("S1", "1")]).map((r) => r.short), ["A", "1"]);
+});
+
+test("both streets' stops at a corner share one name", () => {
+  const stops = ["Dundas St West at Spadina Ave", "Spadina Ave at Dundas St West South Side"].map((name) => ({ name }));
+  assert.equal(cornerKey(stops[0]), cornerKey(stops[1]));
+  assert.equal(cornerOf(stops[1]), "Spadina Ave at Dundas St West");
 });

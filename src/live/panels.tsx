@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAround, arrivalsAt, shownMinutes } from "./arrivals";
 import { ink } from "./badges";
@@ -7,7 +7,7 @@ import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
-import { asSigned, headed, signOf, type Place } from "./stations";
+import { asSigned, cornerOf, headed, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, parseCity, parseView, type View } from "./view";
 
@@ -161,16 +161,25 @@ const MOST_ROUTES = 12;
 /** How long to wait, in seconds, for every route to answer before listing those that have. */
 const LONG_ENOUGH = 3;
 
+/** How many rows have their stop named on the map. More would cover it in names. */
+const MARKED = 4;
+
+/** What "Around here" lists, for the map to mark. */
+export interface Catches {
+  trips: string[];
+  stops: string[];
+}
+
 /** What can be caught around the middle of the map. `stops` are nearest first. */
-function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; folded: boolean; ready: boolean }) {
+function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (c: Catches | null) => void }) {
   const { city, now, me } = p;
   const wanted = (id: string) => {
     const r = p.routeById.get(id);
     return r && (!p.only || r.mode === p.only);
   };
-  // The city view already follows the trains. Folded, nobody sees the list, so nothing is asked for.
+  // The city view already follows the trains. Asked for even while folded, because the map marks what is listed.
   const street = [...new Set(p.stops.flatMap((s) => s.routes))].filter((id) => wanted(id) && p.routeById.get(id)!.mode !== "subway").slice(0, MOST_ROUTES);
-  const ids = p.folded || p.missing ? "" : street.join(" ");
+  const ids = p.missing ? "" : street.join(" ");
   const own = useFeeds(ids && ids.split(" ").map((id) => feedOf(city, id)).join(" "));
   const feeds = useMemo(() => ({ ...p.feeds, data: { ...p.feeds.data, ...own.data } }), [p.feeds, own.data]);
   const { lives, ready } = useLives(city, ids, feeds, now);
@@ -184,6 +193,12 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
     return m < 5000 ? m : null;
   };
   const rows = arrivalsAround(p.stops, all, now, (s) => walkSeconds(awayFrom(s) ?? 0)).slice(0, 14);
+  // The map marks the same vehicles and stops. Told only when they change, not every second.
+  const { onCatches } = p;
+  const trips = rows.flatMap((r) => (r.missed ? [] : r.next.slice(0, 2).map((n) => n.v.trip))).sort().join(" ");
+  const stops = [...new Set(rows.filter((r) => !r.missed).slice(0, MARKED).map((r) => r.place.id))].sort().join(" ");
+  useEffect(() => onCatches(trips ? { trips: trips.split(" "), stops: stops.split(" ") } : null), [onCatches, trips, stops]);
+  useEffect(() => () => onCatches(null), [onCatches]);
   const done = (ready && p.ready) || now - asked.at > LONG_ENOUGH;
 
   return (
@@ -193,14 +208,13 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
         : !done ? <p className="note">Checking what's coming…</p>
         : !rows.length ? <p className="note">Nothing is predicted around here right now.</p> : (
         <ul className="list arrivals">
-          {rows.map(({ route: id, head, next, place, missed }) => {
-            const route = p.routeById.get(id)!;
+          {rows.map(({ route: id, heads, next, place, missed }) => {
             const away = awayFrom(place);
             return (
-              <li key={`${id} ${head}`}>
+              <li key={`${id} ${next[0].v.pattern.dir}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
-                  <Sign city={city} route={route} head={next[0].v.pattern.head} />
-                  <span className="row-main">{head}<small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{place.name}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
+                  <Badge route={p.routeById.get(id)!} />
+                  <span className="row-main"><span className="to">to {heads.join(" or ")}</span><small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{cornerOf(place)}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
                   <span className={`eta${missed ? " eta--missed" : ""}`}>{due(next[0].time - now)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
                 </button>
               </li>
@@ -221,7 +235,7 @@ export function CityPanel(p: Shared & {
   /** The middle of the map while it shows a few streets, or null while it shows the city. */
   here: [number, number] | null;
   feeds: Feeds;
-  folded: boolean;
+  onCatches: (c: Catches | null) => void;
   only: Mode | null;
   setOnly: (m: Mode | null) => void;
   query: string;
@@ -283,13 +297,13 @@ export function CityPanel(p: Shared & {
       <div className="find keep">
         <input type="search" value={query} onFocus={p.open} onChange={(e) => p.setQuery(e.target.value)} placeholder="Your stop or route" aria-label="Search for a stop or route" />
       </div>
-      {!p.missing && !found && <div className="modes keep" role="group" aria-label="Show on the map">
+      {!p.missing && !found && <div className={`modes keep${around ? " modes--local" : ""}`} role="group" aria-label="Show on the map">
         <button type="button" aria-pressed={!p.only} onClick={() => p.setOnly(null)} title="Trains from far away, then streetcars and buses as you zoom in">
-          <span>Auto</span> <b>By zoom</b>
+          <span>Auto</span> {!around && <b>By zoom</b>}
         </button>
         {kinds.map(([m, label]) => (
           <button key={m} type="button" aria-pressed={p.only === m} onClick={() => p.setOnly(p.only === m ? null : m)}>
-            <span><i className={(p.only ? p.only === m : p.near.includes(m)) ? "" : "off"} style={{ "--c": MODE_COLOR[m] } as React.CSSProperties} aria-hidden />{label}</span> <b>{(m === "subway" ? p.ready || trains : p.vehicles) ? counts[m].toLocaleString("en-CA") : "–"}</b>
+            <span><i className={(p.only ? p.only === m : p.near.includes(m)) ? "" : "off"} style={{ "--c": MODE_COLOR[m] } as React.CSSProperties} aria-hidden />{label}</span> {!around && <b>{(m === "subway" ? p.ready || trains : p.vehicles) ? counts[m].toLocaleString("en-CA") : "–"}</b>}
           </button>
         ))}
       </div>}
