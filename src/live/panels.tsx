@@ -8,7 +8,7 @@ import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, t
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { asSigned, headed, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
-import { go, parseView, type View } from "./view";
+import { go, parseCity, parseView, type View } from "./view";
 
 export interface Me {
   lon: number;
@@ -87,11 +87,11 @@ function Lines({ ids, routeById, except }: { ids: string[]; routeById: Map<strin
 const KIND: Record<Mode, string> = { subway: "train", streetcar: "streetcar", bus: "bus" };
 
 /** Returns to the view the rider came from, named so they know which. `parent` is for shared links. */
-function Back({ parent, from, routeById, byStop }: Shared & { parent: View }) {
+function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View }) {
   const to = from === null ? parent : parseView(from);
   const route = to.kind === "route" || to.kind === "trip" ? routeById.get(to.route) : undefined;
   const name =
-    to.kind === "city" ? "City"
+    to.kind === "city" ? (from === null ? city : parseCity(from)).name
     : to.kind === "stop" ? byStop.get(to.stop)?.name
     : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${KIND[route.mode]}`);
   return (
