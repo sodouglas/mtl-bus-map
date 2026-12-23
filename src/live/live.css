@@ -63,6 +63,9 @@
   --closed: #c5281c;
   color-scheme: light;
 }
+/* Live appearance: the panels take a little of the light on the map. */
+:root[data-sky] { --solid: color-mix(in srgb, #1c1c1c 72%, var(--sky)); --head: color-mix(in srgb, #232323 72%, var(--sky)); }
+:root[data-sky][data-theme="light"] { --solid: color-mix(in srgb, #fff 80%, var(--sky)); --well: var(--solid); --head: color-mix(in srgb, #f7f7f7 76%, var(--sky)); --raised: color-mix(in srgb, #ececec 76%, var(--sky)); --line: color-mix(in srgb, #dcdcdc 76%, var(--sky)); }
 * { box-sizing: border-box; }
 html, body, #root, .live { height: 100%; margin: 0; }
 body { font-family: "Geist Variable", system-ui, sans-serif; color: var(--ink); background: var(--solid); font-size: 14px; font-weight: var(--regular); line-height: 1.4; overflow: hidden; }
@@ -82,6 +85,13 @@ svg { flex: none; }
 .cities button, .tabs button { flex: 1; min-width: 0; min-height: var(--control); padding: 3px 10px; color: var(--dim); font-size: 13px; font-weight: var(--medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .theme { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 6px; color: var(--dim); }
 .theme:hover { background: var(--raised); color: var(--ink); }
+.looks { position: relative; }
+.top:has(.looks-note:not(:empty)) { z-index: 4; }
+.looks-note { position: absolute; top: calc(100% + 10px); right: 0; margin: 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--solid); font-size: 13px; white-space: nowrap; pointer-events: none; animation: appear 0.14s ease-out; }
+.looks-note:empty { display: none; }
+.looks-note b { font-weight: 500; }
+.looks-note span { display: block; color: var(--dim); }
+.falling { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .cities { margin-left: auto; }
 .cities button { flex: none; min-height: calc(var(--control) - 6px); }
 :is(.cities, .tabs) button + button { border-left: 1px solid var(--line); }
@@ -373,4 +383,5 @@ input::placeholder { color: var(--dim); opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .bar, .fold svg, .chevron { transition: none; }
   .page, .card, [aria-busy="true"] svg { animation: none; }
+  .falling { display: none; }
 }
