@@ -107,6 +107,7 @@ const EXO: Source[] = [
     prefix: "X",
     keep: (_id, type) => type === "2",
     calendar: true,
+    platforms: true,
     // "Gare Vendôme" → "Vendôme", which joins the metro's station. "11 - Vaudreuil/Hudson" → "Vaudreuil/Hudson".
     tidy: (name) => name.replace(/^Gare (?!Centrale)/i, "").replace(/^\d+ - /, ""),
     // The file says VH. Signs and maps say 11.
