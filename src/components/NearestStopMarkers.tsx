@@ -25,8 +25,8 @@ export function NearestStopMarkers({ stops }: Props) {
       {stops.map((stop, i) => {
         const hint = hasBothEndpoints
           ? stop.endpoint === "origin"
-            ? " (board here)"
-            : " (exit here)"
+            ? ", board here"
+            : ", exit here"
           : "";
         return (
           <Marker
@@ -34,9 +34,9 @@ export function NearestStopMarkers({ stops }: Props) {
             position={[stop.lat, stop.lng]}
             icon={stopIcon(stop.color)}
           >
-            <Tooltip direction="top" className="stop-tooltip">
-              <strong>{stop.routeNumber}</strong> — {stop.stopName}
-              {hint}
+            <Tooltip direction="top" className="tag">
+              <b>{stop.stopName}</b>
+              <span>{stop.routeNumber}{hint}</span>
             </Tooltip>
           </Marker>
         );

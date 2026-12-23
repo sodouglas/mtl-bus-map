@@ -1,82 +1,22 @@
 import L from "leaflet";
 
-export type MapLayoutOptions = {
-  width: number;
-  height: number;
-  desktop: boolean;
-  sidebarOpen: boolean;
-};
-
-/** Reads a CSS length from :root (e.g. `340px` → 340). */
-function readCssLengthPx(varName: string, fallback: number): number {
-  if (typeof document === "undefined") return fallback;
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue(varName)
-    .trim();
-  const n = parseFloat(raw);
-  return Number.isFinite(n) ? n : fallback;
+/** The middle of the part of the map that no panel covers, in viewport pixels. */
+export function clearMiddle(panel: HTMLElement | null, small: boolean): L.Point {
+  const [w, h] = [window.innerWidth, window.innerHeight];
+  if (!panel) return L.point(w / 2, h / 2);
+  if (window.matchMedia("(min-width: 768px)").matches) {
+    // Folded, the panel is a small card in the corner that hides next to nothing.
+    return L.point(small ? w / 2 : (panel.getBoundingClientRect().right + w) / 2, h / 2);
+  }
+  const top = document.querySelector(".top")?.getBoundingClientRect().bottom ?? 0;
+  const bottom = document.querySelector(".dock")?.getBoundingClientRect().top ?? h;
+  return L.point(w / 2, (top + bottom) / 2);
 }
 
-/**
- * Viewport point where a selected location should appear:
- *   Desktop + expanded → horizontal center of the map strip beside the sidebar:
- *     x = (viewport width + panel-margin + panel-width) / 2
- *     (matches centering in the region after subtracting `--panel-width` from the
- *     usable width, offset by the floating panel’s left margin)
- *   Desktop + minimized → geometric horizontal center (full-width map)
- *   Mobile + open        → center of the top band (above the sheet)
- *   Mobile + collapsed   → no pan (location is already centered)
- *
- * Returns null when no pan is needed.
- */
-export function getPreferredMapPointPx(
-  options: MapLayoutOptions,
-): { x: number; y: number } | null {
-  const { width: W, height: H, desktop, sidebarOpen } = options;
-
-  if (!desktop) {
-    if (!sidebarOpen) return null;
-    return { x: W / 2, y: H / 4 };
-  }
-  if (!sidebarOpen) {
-    return { x: W / 2, y: H / 2 };
-  }
-  const panelMargin = readCssLengthPx("--panel-margin", 12);
-  const panelWidth = readCssLengthPx("--panel-width", 340);
-  return { x: (W + panelMargin + panelWidth) / 2, y: H / 2 };
-}
-
-/**
- * Pan the map so `latlng` lands at the preferred viewport point.
- * Skips panning on mobile when the sidebar is collapsed (location is already
- * visible in the center). If a zoom change is needed it is applied instantly
- * first, then the smooth pan follows.
- */
-export function flyLatLngToVisualCenter(
-  map: L.Map,
-  latlng: L.LatLngExpression,
-  zoom: number | undefined,
-  layout: MapLayoutOptions,
-): void {
-  const desired = getPreferredMapPointPx(layout);
-  if (!desired) return;
-
-  const targetZoom = zoom ?? map.getZoom();
-
-  if (targetZoom !== map.getZoom()) {
-    map.setZoom(targetZoom, { animate: false });
-  }
-
-  const viewCenter = L.point(layout.width / 2, layout.height / 2);
-  const offsetPx = viewCenter.subtract(L.point(desired.x, desired.y));
-
-  const crs = map.options.crs!;
-  const targetPx = crs.latLngToPoint(L.latLng(latlng), targetZoom);
-  const adjustedCenter = crs.pointToLatLng(targetPx.add(offsetPx), targetZoom);
-
-  map.panTo(adjustedCenter, {
-    animate: true,
-    duration: 0.5,
-    easeLinearity: 0.5,
-  });
+/** Moves the map so that `latlng` lands on `spot`. A change of zoom comes first, at once. */
+export function showAt(map: L.Map, latlng: L.LatLngExpression, spot: L.Point, { zoom = map.getZoom(), animate = true } = {}): void {
+  if (zoom !== map.getZoom()) map.setZoom(zoom, { animate: false });
+  const offset = map.getSize().divideBy(2).subtract(spot);
+  const centre = map.unproject(map.project(latlng, zoom).add(offset), zoom);
+  map.panTo(centre, { animate, duration: 0.5, easeLinearity: 0.5 });
 }

@@ -76,7 +76,7 @@ Agencies' schedules  → build scripts     → live map and route map
 ```
 
 - **Live map** (`src/live/`): React, MapLibre and Three.js.
-- **Route map** (`src/App.tsx`, `src/components/`): React and Leaflet. It searches routes in the browser.
+- **Route map** (`src/App.tsx`, `src/components/`): React and Leaflet, in the live map's style. It searches routes in the browser.
 - **Worker** (`workers/live/`): reads each agency's feeds once on behalf of every visitor, and holds the STM, exo and TransLink keys. The code that reads the feeds is in `shared/poller.ts`, which the dev server uses too.
 - **Build scripts** (`scripts/`): turn the published schedules into the files the two maps load. Those files are generated, not committed.
 
@@ -109,7 +109,7 @@ Every push to `main` deploys two copies of the site:
 - STM, REM and exo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - TransLink: [terms of use](https://www.translink.ca/about-us/doing-business-with-translink/app-developer-resources/gtfs/gtfs-data). Route and arrival data used in this product or service is provided by permission of TransLink. TransLink assumes no responsibility for the accuracy or currency of the data used in this product or service.
 - Weather for the Live sky appearance: Environment and Climate Change Canada, [Data Server End-use Licence](https://eccc-msc.github.io/open-data/licence/readme_en/)
-- Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
+- Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org)
 - Place search on the route map: [Photon](https://photon.komoot.io)
 
 The live map is inspired by [Subwaze](https://subwaze.io/), a live 3D map of the New York subway by [@gritty_grossman](https://x.com/gritty_grossman).

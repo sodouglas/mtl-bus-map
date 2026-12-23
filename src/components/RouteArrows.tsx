@@ -1,23 +1,27 @@
-import { useMemo } from "react";
-import { Marker } from "react-leaflet";
+import { useMemo, useState } from "react";
+import { Marker, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import type { RouteData } from "../types";
 import { sampleArrowPoints } from "../geometry";
 
 interface Props {
   selectedRoutes: RouteData[];
-  colorMap: Map<string, string>;
 }
 
-export function RouteArrows({ selectedRoutes, colorMap }: Props) {
+export function RouteArrows({ selectedRoutes }: Props) {
+  const map = useMap();
+  const [zoom, setZoom] = useState(() => map.getZoom());
+  useMapEvents({ zoomend: () => setZoom(map.getZoom()) });
+  // Every 500 m up close, and about every 60 px from afar, where they would hide the line.
+  const spacing = Math.max(500, (60 * 40_075_000 * Math.cos((45 * Math.PI) / 180)) / (256 * 2 ** zoom));
+
   const arrowsByRoute = useMemo(
     () =>
       selectedRoutes.map((route) => ({
         id: route.id,
-        color: colorMap.get(route.id) ?? route.color,
-        points: sampleArrowPoints(route.path, 500),
+        points: sampleArrowPoints(route.path, spacing),
       })),
-    [selectedRoutes, colorMap],
+    [selectedRoutes, spacing],
   );
 
   return (
