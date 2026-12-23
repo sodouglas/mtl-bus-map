@@ -60,7 +60,7 @@ const TTC: Source[] = [
     // Prefixed because the surface file also has routes "1" and "2" (shuttle buses).
     prefix: "S",
     keep: (id) => ["1", "2", "4", "5", "6"].includes(id),
-    // Line 6 runs from its timetable. The others have a live feed.
+    // Lines 5 and 6 run from their timetables. The others have a live feed.
     calendar: true,
     platforms: true,
   },
@@ -200,7 +200,10 @@ async function download(url: string, file: string): Promise<JSZip> {
   if (!existsSync(path) || (process.argv.includes("--fresh") && !fresh.has(file))) {
     fresh.add(file);
     console.log(`  downloading ${file}`);
-    writeFileSync(path, await fetchFile(url));
+    const zip = await fetchFile(url);
+    // exo's old addresses answer with a web page, not an error, since the files moved.
+    if (zip.toString("latin1", 0, 2) !== "PK") throw new Unreachable(`${url}: not a zip file`);
+    writeFileSync(path, zip);
   }
   return JSZip.loadAsync(readFileSync(path));
 }

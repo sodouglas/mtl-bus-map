@@ -26,7 +26,7 @@ A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://route
 | --- | --- |
 | TTC buses and streetcars | GPS, about every 30 seconds. Movement in between is estimated. |
 | TTC subway | Estimated from the TTC's predicted arrivals |
-| TTC Line 6 | The timetable. The TTC's live times for it are out of date. |
+| TTC Lines 5 and 6 | The timetable. The TTC's live feed has no usable times for them. |
 | STM buses | GPS, about every 30 seconds. Movement in between is estimated. |
 | exo trains | GPS and predicted arrivals with a key, the timetable without one |
 | Montréal metro and REM | The timetable. Neither publishes live positions. |

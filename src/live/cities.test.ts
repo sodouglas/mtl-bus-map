@@ -17,8 +17,8 @@ test("exo is live until its feed stops answering, the metro and the REM never ar
   assert.equal(isLive(toronto, "S1", ["ttc"]), true);
 });
 
-test("Line 6 follows its timetable, the rest of the TTC is live", () => {
-  assert.deepEqual(["S1", "S2", "S4", "S6", "506"].map((id) => isLive(toronto, id)), [true, true, true, false, true]);
+test("Lines 5 and 6 follow their timetables, the rest of the TTC is live", () => {
+  assert.deepEqual(["S1", "S2", "S4", "S5", "S6", "506"].map((id) => isLive(toronto, id)), [true, true, true, false, false, true]);
 });
 
 test("trains come together, buses by route", () => {

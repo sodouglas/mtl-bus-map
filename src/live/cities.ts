@@ -70,9 +70,9 @@ export interface City {
 
 export const CITIES: Record<City["id"], City> = {
   toronto: {
-    id: "toronto", name: "Toronto", live: true, trains: "S1 S2 S4 S6",
-    // TTC's feed lists Line 6 trains, but with arrival times stuck on 1 December 2026 (checked 23 December).
-    planned: ["S6"],
+    id: "toronto", name: "Toronto", live: true, trains: "S1 S2 S4 S5 S6",
+    // TTC's feed leaves Line 5 out, and lists Line 6 trains with arrival times stuck on 1 December 2026 (both checked 23 December).
+    planned: ["S5", "S6"],
     agencies: [{ id: "ttc", name: "TTC", trains: "Subway", prefix: "S", source: "live", feeds: ["/vehicles", "/alerts"], train: [6, 23, 3.1, 3.6] }],
     centre: [-79.385, 43.665], zoom: [12.2, 11.2], reach: 45_000,
     // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.
