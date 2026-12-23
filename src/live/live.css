@@ -254,17 +254,16 @@ input::placeholder { color: var(--dim); opacity: 1; }
 @keyframes arrive { from { opacity: 0; translate: 0 5px; } }
 
 /* The bar along the bottom */
-.dock { grid-area: 2 / 2; align-self: end; justify-self: center; display: flex; align-items: center; max-width: 100%; padding: 4px; font-size: 13px; white-space: nowrap; }
+.dock { grid-area: 2 / 2; align-self: end; justify-self: center; display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px; font-size: 13px; white-space: nowrap; }
 .near { display: flex; flex: none; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border-radius: 6px; background: var(--ink); color: var(--solid); font-size: 14px; font-weight: var(--medium); }
 .near:hover { background: color-mix(in srgb, var(--ink) 88%, var(--solid)); }
 .icon { display: grid; place-items: center; flex: none; width: 36px; height: 32px; border-radius: 6px; color: var(--dim); }
 .icon svg { width: 18px; height: 18px; stroke-width: 1.75; }
 .icon:hover { background: var(--raised); color: var(--ink); }
 .time, .status { margin-block: -4px; padding: 0 14px; line-height: 40px; color: var(--dim); border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.time { margin-left: 4px; }
 .time b { margin-right: 4px; color: var(--ink); font-weight: var(--medium); }
 /* The only part that gives way when the bar is short of room, so the buttons always fit. */
-.status { min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-right: 4px; border-right: 1px solid var(--line); }
+.status { min-width: 0; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
 .status i { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; vertical-align: 1px; background: var(--ontime); }
 .status--old i { background: var(--late); }
 .status--planned i { width: 8px; height: 8px; vertical-align: 0; background: none; box-shadow: 0 0 0 1.5px var(--dim) inset; }
@@ -273,7 +272,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 [aria-busy="true"] svg { animation: seek 1s ease-in-out infinite alternate; }
 @keyframes seek { from { opacity: 1; } to { opacity: 0.3; } }
 @media (max-width: 1180px) { .time > span, .status span { display: none; } }
-@media (max-width: 960px) { .time, .near .wide { display: none; } }
+@media (max-width: 960px) { .time, .near .wide { display: none; } .status { padding: 0 8px; } }
 
 /* On the map */
 .tag { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--solid); color: var(--ink); font: var(--regular) 13px/18px "Geist Variable", system-ui, sans-serif; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -320,7 +319,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 @media (max-width: 767px) {
   .live { display: flex; flex-direction: column; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 8px 0; }
   .top { align-self: stretch; margin-bottom: auto; padding: 0 3px 0 11px; border-radius: 8px; }
-  .dock { order: 1; align-self: center; }
+  /* As wide as the top bar. The status takes the room the buttons leave. */
+  .dock { order: 1; align-self: stretch; gap: 6px; padding: 6px; }
+  .dock .icon { border: 1px solid var(--line); }
   .panel { order: 2; flex: none; align-self: auto; max-height: 46%; margin: 0 -8px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 8px 8px 0 0; }
   .panel { overscroll-behavior: contain; }
   /* The panel sits at the bottom here, so the arrow points the way it will move. */
@@ -331,7 +332,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); }
   .onward { margin-bottom: calc(-12px - env(safe-area-inset-bottom)) !important; padding-bottom: env(safe-area-inset-bottom); }
   .compass { display: none; }
-  .status { padding: 0 10px; }
+  .status { flex: 1; padding: 0 6px; border: 0; }
   .tag { max-width: 84vw; }
   .tag b, .tag span { overflow: hidden; text-overflow: ellipsis; }
   .hero { display: flex; align-items: baseline; gap: 12px; }
@@ -341,8 +342,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 /* Narrow phones: keep the whole bar on screen. */
 @media (max-width: 385px) {
   .near svg { display: none; }
+  .dock { gap: 4px; padding: 4px; }
   .near { padding: 0 10px; }
-  .status { padding: 0 6px; }
+  .status { padding: 0 2px; }
   .dock .icon { width: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
