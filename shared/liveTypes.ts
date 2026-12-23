@@ -73,4 +73,6 @@ export type AlertRow = ["closed" | "delay" | "detour" | "change" | "access", str
 export interface Snapshot<T> {
   t: number;
   rows: T[];
+  /** Entries the agency sent that we couldn't use, when nothing else came. For finding out why a feed looks empty. */
+  unused?: number;
 }

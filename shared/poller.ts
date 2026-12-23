@@ -134,7 +134,7 @@ function decodeTrips(bytes: Uint8Array, prefix: string): Snapshot<TripRow> {
     }
     if (calls.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", calls]);
   }
-  return { t: Number(feed.header.timestamp), rows };
+  return { t: Number(feed.header.timestamp), rows, ...(!rows.length && feed.entity.length && { unused: feed.entity.length }) };
 }
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */

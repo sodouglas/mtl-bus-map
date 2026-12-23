@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
-import { agencyOf, CITIES, feedOf, isLive, type City } from "./cities";
+import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cities";
 import { arrivals, loadNetwork, loadStops, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
@@ -63,8 +63,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   const paths = [...new Set([...nearby.flatMap((a) => a.feeds.map((f) => `/${a.id}${f}`)), ...shownIds.filter((id) => isLive(city, id)).map((id) => feedOf(city, id))])].join(" ");
   const feeds = useFeeds(paths);
   // An agency that can't be reached, and whose last answer is too old to show.
-  const down = [...feeds.missing, ...feeds.failing.filter((id) => !(now - (feeds.data[`/${id}/subway`]?.t ?? 0) < 300))];
-  const { lives: running, ready: found, heads } = useLives(city, ids, feeds, down.join(" "), now);
+  const down = [...feeds.missing, ...feeds.failing.filter((id) => !(now - Math.max(feeds.data[`/${id}/subway`]?.t ?? 0, feeds.data[`/${id}/vehicles`]?.t ?? 0) < 300))];
+  const { lives: running, ready: found, heads } = useLives(city, ids, feeds, now);
   const ready = found && routes.length > 0;
   const alerts = useMemo(() => {
     const all = city.agencies.flatMap((a) => (feeds.data[`/${a.id}/alerts`] as Snapshot<AlertRow> | undefined)?.rows ?? []);
@@ -72,8 +72,8 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
   }, [city, feeds]);
   // A timetable can't know that a line has stopped. Showing its trains moving would be false.
   const lives = useMemo(() => {
-    const stopped = alerts.flatMap((a) => (a[0] === "closed" ? a[2].filter((id) => !isLive(city, id)) : []));
-    return stopped.length ? new Map([...running].map(([id, list]) => [id, stopped.includes(id) ? NO_LIVES : list])) : running;
+    const stopped = alerts.flatMap((a) => (a[0] === "closed" ? a[2].filter((id) => hasTimetable(city, id)) : []));
+    return stopped.length ? new Map([...running].map(([id, list]) => [id, stopped.includes(id) ? list.filter((v) => !v.scheduled) : list])) : running;
   }, [running, alerts, city]);
 
   const box = useRef<HTMLDivElement>(null);
@@ -144,7 +144,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
     return d === undefined ? NO_LIVES : routeLives.filter((v) => v.pattern.dir === d);
   }, [routeLives, dir, trip]);
   const live = routeId !== null && isLive(city, routeId, down);
-  const feedTime = routeId === null ? undefined : live ? feeds.data[feedOf(city, routeId)]?.t : Math.floor(now / 30) * 30;
+  const feedTime = routeId === null ? undefined : live ? (hasTimetable(city, routeId) ? feeds.data[`/${agencyOf(city, routeId).id}/vehicles`] : feeds.data[feedOf(city, routeId)])?.t : Math.floor(now / 30) * 30;
   const owner = routeId === null ? main : agencyOf(city, routeId);
   const missing = feeds.missing.includes(main.id);
   const gaps = useMemo(() => (dir === null || !feedTime ? [] : findGaps(sameWay, feedTime)), [sameWay, dir, feedTime]);
@@ -309,7 +309,7 @@ function CityApp({ city, theme, toggleTheme }: { city: City; theme: Theme; toggl
         )}
         </div>
       </main>
-      <Dock ref={dock} agency={owner.name} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/subway"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
+      <Dock ref={dock} agency={owner.name} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
       {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} note="Map data © OpenStreetMap contributors" />}
     </div>
   );

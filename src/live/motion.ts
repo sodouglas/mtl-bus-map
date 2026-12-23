@@ -70,7 +70,7 @@ export interface Fix {
 export type Knots = [number, number][];
 
 /** GPS further than this from the route (detour, bad fix) is not used for position. */
-const MAX_OFF_ROUTE = 150;
+export const MAX_OFF_ROUTE = 150;
 
 export function buildKnots(pattern: Pattern, profile: number[], shape: ShapePoint[], calls: Prediction[], fix: Fix | null): Knots {
   const at = new Map(pattern.seqs.map((s, i) => [s, i]));
