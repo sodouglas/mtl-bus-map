@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
-import { arrivalsAround, arrivalsAt } from "./arrivals";
+import { arrivalsAround, arrivalsAt, shownMinutes } from "./arrivals";
 import { ink } from "./badges";
 import { agencyOf, feedOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
 import { useFeeds, useLives, type Feeds } from "./data";
@@ -35,7 +35,7 @@ interface Shared {
 }
 
 const minutes = (s: number) => Math.max(0, Math.floor(s / 60));
-const due = (s: number) => (s < 45 ? "now" : `${Math.max(1, minutes(s))} min`);
+const due = (s: number) => (shownMinutes(s) ? `${shownMinutes(s)} min` : "now");
 /** Streets aren't straight lines: 1.3 is a common detour factor, 1.25 m/s an easy pace. */
 const walkSeconds = (m: number) => (m * 1.3) / 1.25;
 
@@ -178,7 +178,12 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
   if (asked.ids !== ids) setAsked({ ids, at: now });
 
   const all = new Map([...p.lives, ...lives].filter(([id]) => wanted(id)));
-  const rows = arrivalsAround(p.stops, all, now).slice(0, 14);
+  /** Metres from the rider, unless they are looking at another part of the city. */
+  const awayFrom = (s: Place) => {
+    const m = me ? metres(me.lon, me.lat, s.lon, s.lat) : Infinity;
+    return m < 5000 ? m : null;
+  };
+  const rows = arrivalsAround(p.stops, all, now, (s) => walkSeconds(awayFrom(s) ?? 0)).slice(0, 14);
   const done = (ready && p.ready) || now - asked.at > LONG_ENOUGH;
 
   return (
@@ -188,16 +193,15 @@ function Around(p: Shared & { stops: Place[]; lives: Map<string, Live[]>; feeds:
         : !done ? <p className="note">Checking what's coming…</p>
         : !rows.length ? <p className="note">Nothing is predicted around here right now.</p> : (
         <ul className="list arrivals">
-          {rows.map(({ route: id, head, next, place }) => {
+          {rows.map(({ route: id, head, next, place, missed }) => {
             const route = p.routeById.get(id)!;
-            const away = me && metres(me.lon, me.lat, place.lon, place.lat);
-            const wait = next[0].time - now;
+            const away = awayFrom(place);
             return (
               <li key={`${id} ${head}`}>
                 <button type="button" className="row" onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
                   <Sign city={city} route={route} head={next[0].v.pattern.head} />
-                  <span className="row-main">{head}<small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{place.name}</span>{away !== null && away < 5000 && <span>{formatDistance(away)}</span>}</small></span>
-                  <span className={`eta${away !== null && away < 5000 && walkSeconds(away) > wait ? " eta--missed" : ""}`}>{due(wait)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
+                  <span className="row-main">{head}<small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{place.name}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
+                  <span className={`eta${missed ? " eta--missed" : ""}`}>{due(next[0].time - now)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
                 </button>
               </li>
             );
