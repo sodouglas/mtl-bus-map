@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt } from "./arrivals";
 import { ink } from "./badges";
-import { agencyOf, hasTimetable, type AgencyId, type City } from "./cities";
+import { agencyOf, hasTimetable, isLive, type AgencyId, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
@@ -197,7 +197,7 @@ export function CityPanel(p: Shared & {
   );
   const urgent = p.alerts.filter((a) => URGENT(a) && a[2].length);
   const closed = new Set(urgent.flatMap((a) => (a[0] === "closed" ? a[2] : [])));
-  const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short) && !(p.city.live && r.id === "S5"));
+  const day = p.routes.filter((r) => r.mode !== "bus" && !/^3\d\d$/.test(r.short));
 
   return (
     <>
@@ -237,7 +237,7 @@ export function CityPanel(p: Shared & {
               <li key={r.id}>
                 <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                   <Badge route={r} />
-                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) && <small className="closed">{p.city.live ? "Part of the line is closed" : "Service is interrupted"}</small>}</span>
+                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) ? <small className="closed">{isLive(p.city, r.id, p.down) ? "Part of the line is closed" : "Service is interrupted"}</small> : p.city.planned?.includes(r.id) && <small>Scheduled, not live</small>}</span>
                   <span className="row-side">{p.ready && onLine(r.id)}</span>
                 </button>
               </li>
@@ -367,7 +367,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
                   <Sign route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
-                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
+                    <small>{live && g.next[0].v.scheduled && "Scheduled, "}{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live && !g.next[0].v.scheduled ? "no other in the feed yet" : "no other in the next 45 min"}</small>
                   </span>
                   <span className={`eta${walk !== null && walk > wait ? " eta--missed" : ""}`}>{due(wait)}</span>
                 </button>
@@ -524,7 +524,7 @@ export function TripPanel(p: Shared & {
         <div><dt>Progress</dt><dd>{d.done} of {d.total} stops</dd></div>
         <div><dt>{v.scheduled ? "Due at the end" : "Reaches the end"}</dt><dd>{d.about ? "about " : ""}{clock(d.ends)}</dd></div>
         {v.gpsAt && (hasSchedule(route) || hasTimetable(p.city, route.id)) && <div><dt>Timetable</dt><dd className={`is-${statusOf(v.late)}`}>{lateText(v.late)}</dd></div>}
-        {train && <div><dt>Length</dt><dd>{route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
+        {train && <div><dt>Length</dt><dd>{p.city.live && route.id === "S5" ? `2 trams, ${train.metres} m` : route.id === "S6" ? `${train.metres} m tram` : `${train.cars} cars, ${train.metres} m`}</dd></div>}
         {!train && v.vehicle && <div><dt>Vehicle</dt><dd>{v.vehicle}</dd></div>}
         {p.row?.[8] !== undefined && FULL[p.row[8]] && <div><dt>On board</dt><dd>{FULL[p.row[8]]}</dd></div>}
         <div><dt>Position</dt><dd>{v.scheduled ? "From the timetable" : v.gpsAt ? `GPS, ${Math.max(0, Math.round(p.now - v.gpsAt))} s ago` : "Estimated"}</dd></div>
@@ -533,7 +533,7 @@ export function TripPanel(p: Shared & {
 
       <p className="note">
         {v.scheduled
-          ? `This is where the timetable puts the train. ${owner.source === "either" ? `${p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this train's position`}` : `${agency} doesn't publish real positions`}, so a delay won't show here.`
+          ? `This is where the timetable puts the train. ${p.city.planned?.includes(route.id) ? `${agency}'s live feed has no usable times for this line right now` : owner.source === "either" ? (p.down.includes(owner.id) ? `${agency}'s live data isn't available right now` : `${agency} isn't sending this train's position`) : `${agency} doesn't publish real positions`}, so a delay won't show here.`
           : v.gpsAt
           ? "Movement since its last GPS report is estimated."
           : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`}

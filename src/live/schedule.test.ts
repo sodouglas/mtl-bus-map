@@ -73,3 +73,10 @@ test("a partial feed: GPS wins over the timetable, which fills in the rest, and 
   assert.equal(mixedLives(both, [["day", "S1", "61", [[3, now + 60]]]], [], now).find((v) => v.trip === "day")!.calls.length, 1);
   assert.deepEqual(mixedLives(both, [], [["61", "S1", "day", -73.6, 45.505, 0, now - 3600, 0]], now).map((v) => !!v.scheduled), [true, true]);
 });
+
+test("an expired file keeps its usual days for two weeks", () => {
+  const usual = { ...file, services: [{ ...weekdays, to: "20270102" }, friday] };
+  assert.deepEqual(scheduledLives(usual, at("2027-01-05T17:01:00-05:00")).map((v) => v.trip), ["day"]);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-09T17:01:00-05:00")), []);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-19T17:01:00-05:00")), []);
+});

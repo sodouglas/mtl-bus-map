@@ -23,11 +23,26 @@ export function runsOn(s: Service, date: string, weekday: number): boolean {
   return s.days[weekday] === "1" && date >= s.from && date <= s.to;
 }
 
+/**
+ * TTC's file covers two weeks, and the next one may reach us days late. Until then, the usual
+ * days of the week are a better guess than an empty line.
+ */
+const GRACE = 14;
+
+/** The same services, with those that ran until the file's last day kept going a little longer. */
+function extended(services: Service[]): Service[] {
+  const last = services.reduce((a, s) => (s.to > a ? s.to : a), "");
+  if (!last) return services;
+  const to = new Date(Date.UTC(+last.slice(0, 4), +last.slice(4, 6) - 1, +last.slice(6) + GRACE)).toISOString().slice(0, 10).replaceAll("-", "");
+  return services.map((s) => (s.to === last ? { ...s, to } : s));
+}
+
 export function scheduledLives(file: RouteFile, now: number): Live[] {
   const out: Live[] = [];
+  const services = extended(file.services ?? []);
   // Yesterday too: trips after midnight belong to the evening before.
   for (const day of [serviceDay(now - DAY), serviceDay(now)]) {
-    const running = (file.services ?? []).map((s) => runsOn(s, day.date, day.weekday));
+    const running = services.map((s) => runsOn(s, day.date, day.weekday));
     for (const [trip, [p, profile, start, service]] of Object.entries(file.trips)) {
       if (service === undefined || !running[service]) continue;
       const offsets = file.profiles[profile];

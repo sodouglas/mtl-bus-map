@@ -972,11 +972,12 @@ export class Scene {
       const times = a.next.filter((n) => n.time > now - 15).slice(0, 2).map((n) => wait(n.time));
       return { route: a.route, number: signOf(a.next[0].v.pattern.head).number, head: a.head, times: times.join(", ") + (times[times.length - 1] === "now" ? "" : " min") };
     });
-    const planned = coming?.length && coming.every((a) => a.next[0].v.scheduled);
+    const planned = (coming ?? []).filter((a) => a.next[0].v.scheduled);
+    const timetable = !planned.length ? "" : planned.length === coming?.length ? "Times from the timetable" : `Scheduled, not live: ${this.numbers([...new Set(planned.map((a) => a.route))], 4)}`;
     const listed = new Set(rows.map((r) => r.route));
     const rest = this.numbers([...place.routes, ...place.outside].filter((id) => !listed.has(id)), 8);
     const el = this.card.getElement();
-    const key = JSON.stringify([place.id, title, rows, rest, planned, !coming]);
+    const key = JSON.stringify([place.id, title, rows, rest, timetable, !coming]);
     if (el.dataset.text === key) return false;
     el.dataset.text = key;
     const make = (tag: string, className: string, ...inside: (Node | string)[]) => {
@@ -989,7 +990,7 @@ export class Scene {
       ...rows.filter((r) => this.routes.has(r.route)).map((r) => make("div", "card-row", this.badge(this.routes.get(r.route)!, r.number), make("span", "", r.head), make("b", "", r.times))),
       ...(rest ? [make("div", "card-rest", rows.length ? `Also ${rest}` : rest)] : []),
       ...(coming ? [] : [make("div", "card-rest", "Getting times")]),
-      ...(planned ? [make("div", "card-rest", "Times from the timetable")] : []),
+      ...(timetable ? [make("div", "card-rest", timetable)] : []),
     );
     return true;
   }
