@@ -32,6 +32,7 @@ const isTrain = (city: City, route: string) => city.agencies.some((a) => route.s
 /** Whether a route's vehicles come from a live feed. `down` lists the agencies whose feed isn't answering. */
 export function isLive(city: City, route: string, down: AgencyId[] = []): boolean {
   if (!isTrain(city, route)) return true;
+  if (city.planned?.includes(route)) return false;
   const { id, source } = agencyOf(city, route);
   return source === "live" || (source === "either" && !down.includes(id));
 }
@@ -47,10 +48,12 @@ export interface City {
   name: string;
   /** The main one first. It must load; the map works without the others. */
   agencies: Agency[];
-  /** Whether all rapid transit has a live feed. If not, the page must say so. Buses always do. */
+  /** Whether rapid transit has a live feed, apart from the lines in `planned`. If not, the page must say so. Buses always do. */
   live: boolean;
   /** Rapid transit routes shown in the city view, if not all of them. */
   trains?: string;
+  /** Lines that follow the timetable although their agency has a live feed, because it says nothing usable about them. */
+  planned?: string[];
   centre: [number, number];
   /** Desktop and phone zoom for the city view. */
   zoom: [number, number];
@@ -68,6 +71,8 @@ export interface City {
 export const CITIES: Record<City["id"], City> = {
   toronto: {
     id: "toronto", name: "Toronto", live: true, trains: "S1 S2 S4 S6",
+    // TTC's feed lists Line 6 trains, but with arrival times stuck on 1 December 2026 (checked 23 December).
+    planned: ["S6"],
     agencies: [{ id: "ttc", name: "TTC", trains: "Subway", prefix: "S", source: "live", feeds: ["/vehicles", "/alerts"], train: [6, 23, 3.1, 3.6] }],
     centre: [-79.385, 43.665], zoom: [12.2, 11.2], reach: 45_000,
     // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.

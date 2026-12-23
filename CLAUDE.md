@@ -54,8 +54,9 @@ The homepage: live 3D TTC vehicles, live STM buses, exo trains, and the STM metr
 - The panel folds to a small card; elements with the class `keep` stay visible. `Scene.covers` measures the panels so the camera frames the clear part of the map. On phones it also folds and opens with a swipe (`swipe.ts`), which sets the height, `transform` and `opacity` directly while the panel moves and tells React only where it ended.
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
 - Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
+- Line 6 (Finch West) runs from its timetable (`planned` in `cities.ts`): TTC's feed lists its trains, but its arrival times have been stuck on 1 December 2026. Take it out of `planned` once <https://gtfsrt.ttc.ca/trips/subway?format=text> has current times for route 6.
 - Montréal (`#/montreal/...`): buses are live, exo trains can be, the metro and the REM are not, because nobody publishes their positions or predictions. `src/live/schedule.ts` works out which trains run now. Never present those as live. Ask `isLive(city, route, down)`. When STM reports a line interrupted, its scheduled trains are hidden. What differs per city is in `src/live/cities.ts`.
-- Schedule files expire (STM's runs to 2027-03-21). `deploy.yml` refreshes routely.ca every Monday.
+- Schedule files expire (STM's runs to 2027-03-21, TTC's covers two weeks). `schedule.ts` carries the usual weekdays on for 14 days after that. `deploy.yml` refreshes routely.ca every Monday.
 
 The Worker deploys itself: Cloudflare Workers Builds runs `npm run build-live`, then `npx wrangler deploy`, on every push to main. Those two commands are set in the Cloudflare dashboard (routely-live → Settings → Builds), not in the repo. `wrangler.toml` must stay at the repo root. To deploy by hand:
 

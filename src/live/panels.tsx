@@ -237,7 +237,7 @@ export function CityPanel(p: Shared & {
               <li key={r.id}>
                 <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                   <Badge route={r} />
-                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) && <small className="closed">{p.city.live ? "Part of the line is closed" : "Service is interrupted"}</small>}</span>
+                  <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) ? <small className="closed">{isLive(p.city, r.id, p.down) ? "Part of the line is closed" : "Service is interrupted"}</small> : p.city.planned?.includes(r.id) && <small>Scheduled, not live</small>}</span>
                   <span className="row-side">{p.ready && onLine(r.id)}</span>
                 </button>
               </li>
@@ -367,7 +367,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
                   <Sign route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
-                    <small>{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live ? "no other in the feed yet" : "no other in the next 45 min"}</small>
+                    <small>{live && g.next[0].v.scheduled && "Scheduled, "}{g.next.length > 1 ? `then ${g.next.slice(1, 3).map((n) => minutes(n.time - p.now)).join(", ")} min` : live && !g.next[0].v.scheduled ? "no other in the feed yet" : "no other in the next 45 min"}</small>
                   </span>
                   <span className={`eta${walk !== null && walk > wait ? " eta--missed" : ""}`}>{due(wait)}</span>
                 </button>
@@ -530,7 +530,7 @@ export function TripPanel(p: Shared & {
 
       <p className="note">
         {v.scheduled
-          ? `This is where the timetable puts the train. ${owner.source === "either" ? `${agency}'s live data isn't available right now` : `${agency} doesn't publish real positions`}, so a delay won't show here.`
+          ? `This is where the timetable puts the train. ${p.city.planned?.includes(route.id) ? `${agency}'s live times for this line aren't usable right now` : owner.source === "either" ? `${agency}'s live data isn't available right now` : `${agency} doesn't publish real positions`}, so a delay won't show here.`
           : v.gpsAt
           ? "Movement since its last GPS report is estimated."
           : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`}

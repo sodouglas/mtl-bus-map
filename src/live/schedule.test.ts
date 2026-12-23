@@ -46,3 +46,10 @@ test("trains about to leave are listed but not started", () => {
   const [v] = scheduledLives(file, at("2026-12-21T16:50:00-05:00"));
   assert.equal(v.started, false);
 });
+
+test("an expired file keeps its usual days for two weeks", () => {
+  const usual = { ...file, services: [{ ...weekdays, to: "20270102" }, friday] };
+  assert.deepEqual(scheduledLives(usual, at("2027-01-05T17:01:00-05:00")).map((v) => v.trip), ["day"]);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-09T17:01:00-05:00")), []);
+  assert.deepEqual(scheduledLives(usual, at("2027-01-19T17:01:00-05:00")), []);
+});

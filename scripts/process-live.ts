@@ -38,6 +38,8 @@ interface Source {
   keep: (id: string, type: string) => boolean;
   /** Include the calendar, for routes with no live feed. */
   calendar?: boolean;
+  /** Keep every platform's own id, because the live feeds use them. */
+  platforms?: boolean;
   /** The schedule doesn't say how far along the line each stop is. */
   measure?: boolean;
   tidy?: (name: string) => string;
@@ -58,6 +60,9 @@ const TTC: Source[] = [
     // Prefixed because the surface file also has routes "1" and "2" (shuttle buses).
     prefix: "S",
     keep: (id) => ["1", "2", "4", "5", "6"].includes(id),
+    // Line 6 runs from its timetable. The others have a live feed.
+    calendar: true,
+    platforms: true,
   },
 ];
 
@@ -387,7 +392,7 @@ async function build(folder: string, sources: Source[]): Promise<void> {
         calls = [];
       }
       if (!trips.has(id)) return;
-      if (src.calendar && !station.has(g("stop_id"))) {
+      if (src.calendar && !src.platforms && !station.has(g("stop_id"))) {
         const { name } = stops.get(g("stop_id"))!;
         if (!sameName.has(name)) sameName.set(name, g("stop_id"));
         station.set(g("stop_id"), sameName.get(name)!);
