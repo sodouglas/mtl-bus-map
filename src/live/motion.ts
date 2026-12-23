@@ -155,6 +155,14 @@ export interface Live {
   scheduled?: boolean;
 }
 
+/** A GPS report older than this, in seconds, no longer counts as live. The bottom bar calls the feed interrupted at the same age. */
+export const STALE_AFTER = 120;
+
+/** Whether its position comes from a recent GPS report, not from predictions or the timetable. */
+export function hasFreshGps(v: Pick<Live, "gpsAt">, now: number): boolean {
+  return v.gpsAt !== null && now - v.gpsAt <= STALE_AFTER;
+}
+
 const FINISHED_AFTER = 120;
 
 export function buildLive(file: RouteFile, trip: string, vehicle: string, calls: Prediction[], fix: Fix | null, now: number): Live | null {

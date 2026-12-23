@@ -4,7 +4,7 @@ import { arrivalsAt } from "./arrivals";
 import { ink } from "./badges";
 import { agencyOf, isLive, type AgencyId, type City } from "./cities";
 import { detailsOf, trainSize, type Neighbour } from "./details";
-import { between, distanceAt, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
+import { between, distanceAt, hasFreshGps, metres, statusOf, timeAt, type Gap, type Live } from "./motion";
 import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
 import { asSigned, headed, signOf, type Place } from "./stations";
 import { goBack, swap } from "./trail";
@@ -481,7 +481,10 @@ export function TripPanel(p: Shared & {
       {p.chosen && later.length > 0 && <p className="lead">If you miss it: {later.map((t) => minutes(t - p.now)).join(" or ")} min</p>}
 
       <div className="now keep">
-        <p className="now-label">{!v.started ? "Waiting to leave" : here ? "Stopped at" : "Next stop"}</p>
+        <p className="now-label">
+          {!v.started ? "Waiting to leave" : here ? "Stopped at" : "Next stop"}
+          {hasFreshGps(v, p.now) && <span className="now-live" title="Its position comes from its GPS"><i aria-hidden />Live</span>}
+        </p>
         <p className="now-stop">
           <b>{name(v.started ? next : 0)}</b>
           {!here && v.started && <span>{nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : formatDistance(left)}</span>}

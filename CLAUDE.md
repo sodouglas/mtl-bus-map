@@ -53,7 +53,7 @@ The homepage: live 3D TTC vehicles, live STM buses, exo trains, and the STM metr
 - `/alerts` — TTC service alerts through the same poller. It is an extra: if it fails, the page must not say the live feed is down.
 - The panel folds to a small card; elements with the class `keep` stay visible. `Scene.covers` measures the panels so the camera frames the clear part of the map. On phones it also folds and opens with a swipe (`swipe.ts`), which sets the height, `transform` and `opacity` directly while the panel moves and tells React only where it ended.
 - Never show early, late or bunched for the TTC subway (`hasSchedule` in `scene.ts`): its live trip IDs point at timetable trips hours away.
-- Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so.
+- Buses and streetcars have GPS. Subway positions are estimated from predicted arrivals; the UI must say so. The green "Live" on a vehicle's card is only for a recent GPS report (`hasFreshGps` in `motion.ts`), so exo trains can have it, but never the subway, the metro or the REM.
 - Montréal (`#/montreal/...`): buses are live, exo trains can be, the metro and the REM are not, because nobody publishes their positions or predictions. `src/live/schedule.ts` works out which trains run now. Never present those as live. Ask `isLive(city, route, down)`. When STM reports a line interrupted, its scheduled trains are hidden. What differs per city is in `src/live/cities.ts`.
 - Schedule files expire (STM's runs to 2027-03-21). `deploy.yml` refreshes routely.ca every Monday.
 
