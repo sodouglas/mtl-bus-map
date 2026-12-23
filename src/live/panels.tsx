@@ -6,7 +6,8 @@ import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type Ci
 import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, basisOf, distanceAt, metres, statusOf, timeAt, type Basis, type Gap, type Live } from "./motion";
-import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
+import { formatDistance, hasSchedule, MODE_COLOR } from "./facts";
+import type { Camera } from "./scene";
 import { asSigned, cornerOf, headed, lettered, signOf, withoutWay, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, hashOf, parseCity, parseView, type View } from "./view";

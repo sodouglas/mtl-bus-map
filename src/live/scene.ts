@@ -7,18 +7,16 @@ import type { Arrivals } from "./arrivals";
 import { hull, shadowOf, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
-import { along, between, distanceAt, MAX_OFF_ROUTE, metres, snap, timeAt, towards, type Bound, type Gap, type Live, type Status, statusOf } from "./motion";
+import { along, between, distanceAt, MAX_OFF_ROUTE, metres, snap, timeAt, towards, type Bound, type Gap, type Live, statusOf } from "./motion";
 import { NEAR, isLocal, nearness } from "./nearness";
 import { asSigned, cornerKey, cornerOf, headed, lettered, repeats, withoutWay, type Place } from "./stations";
 import { isNight, trainOf, type City } from "./cities";
+import { formatDistance, hasSchedule, MODE_COLOR, STATUS_COLOR } from "./facts";
 import type { Look } from "./trail";
 import { pieceAt } from "./models";
 import { SIZE, VehicleLayer, metresPerPixel, type Bullet, type Car, type Glow } from "./vehicles3d";
 
 maplibregl.setWorkerUrl(workerUrl);
-
-export const STATUS_COLOR: Record<Status, string> = { early: "#2f6fde", ontime: "#1f9462", late: "#dd6b10" };
-export const MODE_COLOR: Record<Mode, string> = { subway: "#d9a90b", streetcar: "#da251d", bus: "#3f5573" };
 
 export interface Focus {
   route: NetworkRoute;
@@ -33,12 +31,6 @@ export interface Focus {
 
 export type Pick = { trip: string; route: string } | { stop: string };
 export type Camera = "watch" | "ride" | "free";
-
-/**
- * Whether early, late and bunched mean anything. TTC's subway trip IDs point at timetable
- * trips hours away from the real ones, so only buses and streetcars can be compared.
- */
-export const hasSchedule = (route: NetworkRoute) => route.mode !== "subway";
 
 interface Mover {
   route: string;
@@ -84,6 +76,11 @@ const WEATHER_CREDIT = 'Weather: <a href="https://eccc-msc.github.io/open-data/l
 const SHADOW = 110;
 /** And no more than this many times the building's height, so that low streets keep some light. */
 const STRETCH = 4;
+/** Shortest and longest wait between frames while the camera rests, in milliseconds. Each frame redraws the whole map, which is most of what the page costs a phone's battery. */
+const TICK = 80;
+const SLOWEST = 240;
+/** Metres per second. */
+const TOP_SPEED = 20;
 const unix = () => Date.now() / 1000;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lines = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
@@ -178,6 +175,8 @@ export class Scene {
   private hoverAt: maplibregl.Point | null = null;
   private lastFrame = 0;
   private lastFrame3d = 0;
+  /** When the last frame was drawn, by `performance.now()`. */
+  private drawnAt = 0;
   private reframeAt = 0;
   /** The moving camera's own position, eased towards the vehicle. Null until it has flown there. */
   private chase: { lon: number; lat: number; bearing: number; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } | null = null;
@@ -266,10 +265,16 @@ export class Scene {
       this.map.on("mousemove", (e) => (this.hoverAt = e.point));
       this.map.on("mouseout", () => (this.hoverAt = null));
     }
-    // City movement is slow, so it needs far fewer frames than following a vehicle.
+    // City movement is slow, so it needs far fewer frames than following a vehicle. Half a tick of slack, because a frame comes a little after the tick that asked for it.
     this.timer = window.setInterval(() => {
-      if (!document.hidden && this.camera === "free") this.map.triggerRepaint();
-    }, 80);
+      if (!document.hidden && this.camera === "free" && performance.now() - this.drawnAt >= this.pace() - TICK / 2) this.map.triggerRepaint();
+    }, TICK);
+  }
+
+  /** Milliseconds between frames while the camera rests: vehicles move at most a third of a pixel in each, unless something needs quicker answers. */
+  private pace(): number {
+    if (this.hoverAt || this.layer.trail) return TICK;
+    return Math.max(TICK, Math.min(SLOWEST, (1000 * metresPerPixel(this.map)) / 3 / TOP_SPEED));
   }
 
   destroy(): void {
@@ -900,6 +905,7 @@ export class Scene {
   }
 
   private frame(): void {
+    this.drawnAt = performance.now();
     const now = unix();
     const dt = Math.min(1, now - this.lastFrame3d);
     this.lastFrame3d = now;
@@ -1262,8 +1268,4 @@ function toSegment(p: maplibregl.Point, a: maplibregl.Point, b: maplibregl.Point
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
-}
-
-export function formatDistance(m: number): string {
-  return m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`;
 }

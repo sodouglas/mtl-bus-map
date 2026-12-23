@@ -6,9 +6,34 @@
  * twice at the same time, and errors back off instead of retrying in a loop.
  */
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
+import protobuf from "protobufjs/minimal.js";
 import type { AlertRow, Delay, Prediction, Snapshot, TripRow, VehicleRow } from "./liveTypes.ts";
 
-const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
+const { Reader } = protobuf;
+const { FeedHeader, FeedEntity } = GtfsRealtimeBindings.transit_realtime;
+
+/**
+ * Reads a feed one entry at a time. Decoding a whole feed first takes many times its own size in memory,
+ * and one Durable Object with 128 MB serves every agency.
+ */
+function read(bytes: Uint8Array): { t: number; entities: Generator<GtfsRealtimeBindings.transit_realtime.FeedEntity> } {
+  const fields = function* (wanted: number) {
+    const reader = Reader.create(bytes);
+    while (reader.pos < reader.len) {
+      const tag = reader.uint32();
+      if (tag === wanted) yield reader;
+      else reader.skipType(tag & 7);
+    }
+  };
+  // Field 1 of the message is its header, and each field 2 is an entry. Both have a length in front (wire type 2).
+  const [head] = fields((1 << 3) | 2);
+  if (!head) throw new Error("no header");
+  const { timestamp } = FeedHeader.decode(head, head.uint32());
+  const entities = (function* () {
+    for (const reader of fields((2 << 3) | 2)) yield FeedEntity.decode(reader, reader.uint32());
+  })();
+  return { t: Number(timestamp), entities };
+}
 
 export type FeedName = "vehicles" | "trips" | "subway" | "alerts";
 
@@ -180,9 +205,9 @@ interface FeedState<T> {
 const idle = <T>(): FeedState<T> => ({ data: null, nextAt: 0, failures: 0, empties: 0, why: "", pending: null });
 
 function decodeVehicles(bytes: Uint8Array, prefix: string): Snapshot<VehicleRow> {
-  const feed = FeedMessage.decode(bytes);
+  const { t, entities } = read(bytes);
   const rows: VehicleRow[] = [];
-  for (const { vehicle: v } of feed.entity) {
+  for (const { vehicle: v } of entities) {
     // Vehicles without a trip are deadheading or parked: not something to wait for.
     if (!v?.position || !v.trip?.tripId || !v.trip.routeId) continue;
     // TransLink sends 0, 0 for a bus that has lost its GPS.
@@ -190,24 +215,28 @@ function decodeVehicles(bytes: Uint8Array, prefix: string): Snapshot<VehicleRow>
     const row: VehicleRow = [
       v.vehicle?.id ?? "", prefix + v.trip.routeId, v.trip.tripId,
       +v.position.longitude.toFixed(6), +v.position.latitude.toFixed(6),
-      Object.hasOwn(v.position, "bearing") ? (v.position.bearing as number) : -1, Number(v.timestamp ?? feed.header.timestamp), v.currentStopSequence ?? 0,
+      Object.hasOwn(v.position, "bearing") ? (v.position.bearing as number) : -1, Number(v.timestamp ?? t), v.currentStopSequence ?? 0,
     ];
     // Decoded messages answer 0 ("empty") for a field that was never sent.
     if (Object.hasOwn(v, "occupancyStatus")) row.push(v.occupancyStatus as number);
     rows.push(row);
   }
-  return { t: Number(feed.header.timestamp), rows };
+  return { t, rows };
 }
 
 /** Decoded messages answer 0 for a delay that was never sent. */
 const delayOf = (e: object | null | undefined) => (e && Object.hasOwn(e, "delay") ? Number((e as { delay: number }).delay) : null);
 
 function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapshot<TripRow> {
-  const feed = FeedMessage.decode(bytes);
+  const { t, entities } = read(bytes);
   const { SKIPPED, NO_DATA } = GtfsRealtimeBindings.transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship;
   const { CANCELED } = GtfsRealtimeBindings.transit_realtime.TripDescriptor.ScheduleRelationship;
   const rows: TripRow[] = [];
-  for (const { tripUpdate: u } of feed.entity) {
+  let sent = 0;
+  let sample = "";
+  for (const entity of entities) {
+    if (!sent++) sample = JSON.stringify(entity).slice(0, 600);
+    const u = entity.tripUpdate;
     if (!u?.trip.tripId || !u.trip.routeId) continue;
     if (u.trip.scheduleRelationship === CANCELED) {
       if (delays) rows.push([u.trip.tripId, prefix + u.trip.routeId, "", []]);
@@ -226,7 +255,7 @@ function decodeTrips(bytes: Uint8Array, prefix: string, delays = false): Snapsho
     if (delays && !calls.length && late.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", [], late]);
     if (calls.length) rows.push([u.trip.tripId, prefix + u.trip.routeId, u.vehicle?.id ?? "", calls]);
   }
-  return { t: Number(feed.header.timestamp), rows, ...(!rows.length && feed.entity.length && { unused: `${feed.entity.length}, such as ${JSON.stringify(feed.entity[0]).slice(0, 600)}` }) };
+  return { t, rows, ...(!rows.length && sent && { unused: `${sent}, such as ${sample}` }) };
 }
 
 /** TTC marks surveys as "other effect", so only what changes a rider's trip is listed here. */
@@ -239,9 +268,9 @@ const OVER = /^reinstated\b|\b(?:detour|delay) has cleared\b/i;
  * trip, and keeps alerts whose text says they are over.
  */
 function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id: string) => string, whole = false): Snapshot<AlertRow> {
-  const feed = FeedMessage.decode(bytes);
+  const { t, entities } = read(bytes);
   const rows: AlertRow[] = [];
-  for (const { alert: a } of feed.entity) {
+  for (const { alert: a } of entities) {
     const effect = ALERT_KIND[a?.effect ?? 0];
     const texts = a?.headerText?.translation ?? [];
     const text = (texts.find((t) => t.language?.startsWith("en")) ?? texts[0])?.text.replace(/^[\s–-]+/, "").trim();
@@ -255,7 +284,7 @@ function decodeAlerts(bytes: Uint8Array, line: (id: string) => string, stop: (id
     const periods = a.activePeriod?.length ? a.activePeriod : [{}];
     for (const p of periods) rows.push([kind, text, routes, stops, Number(p.start ?? 0), Number(p.end ?? 0)]);
   }
-  return { t: Number(feed.header.timestamp), rows };
+  return { t, rows };
 }
 
 interface StmAlert {

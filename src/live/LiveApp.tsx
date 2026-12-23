@@ -10,13 +10,17 @@ import { AppearanceButton } from "./Appearance";
 import { CityPicker } from "./CityPicker";
 import { Dock } from "./Dock";
 import { Falling } from "./Falling";
-import { Scene, formatDistance, type Camera, type Focus } from "./scene";
+import { formatDistance } from "./facts";
+import type { Camera, Focus, Scene } from "./scene";
 import { toPlaces, type Place } from "./stations";
 import { PHONE, swipeable } from "./swipe";
 import { useLooks, type Looks } from "./theme";
 import { cameFrom, close, moved, recall, remember } from "./trail";
 import { go, parseCity, parseView } from "./view";
 import { setZone } from "./zone";
+
+/** The map's code is most of the page, so it loads beside the panels and the data instead of before them. */
+const mapCode = import("./scene");
 
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_LIVES: Live[] = [];
@@ -102,22 +106,33 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
   const dock = useRef<HTMLElement>(null);
   const needle = useRef<SVGSVGElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
+  /** The map's code didn't arrive, as when the connection drops while the page opens. */
+  const [broken, setBroken] = useState(false);
   // Only the map's first colours: changing theme later must not build a new map.
   const [first] = useState({ theme, sky });
   useEffect(() => {
-    const s = new Scene(box.current!, city, first.theme, first.sky);
-    s.onCamera = setCamera;
-    s.onNear = setNear;
-    s.onHere = setHere;
-    s.onTurn = (deg) => needle.current?.style.setProperty("rotate", `${-deg}deg`);
-    s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
-    s.arrivals = (place) => arrivals(city, place, Date.now() / 1000);
-    s.paths = (route, trips) => tripPaths(city, route, trips);
-    s.heads = (route) => tripHeads(city, route);
-    s.onPick = (p) => go("stop" in p ? { kind: "stop", stop: p.stop } : { kind: "trip", route: p.route, trip: p.trip, stop: null });
-    // Handing React an object that wraps a WebGL map: it can only exist after mount.
-    setScene(s);
-    return () => s.destroy();
+    let s: Scene | null = null;
+    let left = false;
+    const open = ({ Scene }: Awaited<typeof mapCode>) => {
+      if (left) return;
+      s = new Scene(box.current!, city, first.theme, first.sky);
+      s.onCamera = setCamera;
+      s.onNear = setNear;
+      s.onHere = setHere;
+      s.onTurn = (deg) => needle.current?.style.setProperty("rotate", `${-deg}deg`);
+      s.covers = () => panel.current && dock.current && top.current && { panel: panel.current.getBoundingClientRect(), bar: dock.current.getBoundingClientRect(), top: top.current.getBoundingClientRect() };
+      s.arrivals = (place) => arrivals(city, place, Date.now() / 1000);
+      s.paths = (route, trips) => tripPaths(city, route, trips);
+      s.heads = (route) => tripHeads(city, route);
+      s.onPick = (p) => go("stop" in p ? { kind: "stop", stop: p.stop } : { kind: "trip", route: p.route, trip: p.trip, stop: null });
+      // Handing React an object that wraps a WebGL map: it can only exist after mount.
+      setScene(s);
+    };
+    mapCode.then(open, () => setBroken(true));
+    return () => {
+      left = true;
+      s?.destroy();
+    };
   }, [city, first]);
   useEffect(() => scene?.setTheme(theme, sky), [scene, theme, sky]);
 
@@ -293,7 +308,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
     return () => s.stop();
   }, [page]);
 
-  const error = network.error ?? stopFile.error;
+  const error = network.error ?? stopFile.error ?? (broken ? "The map couldn't load. Check your connection, then reload the page." : null);
   const shared = { city, from, now, me, routeById, byStop, alerts, down, missing };
   const color = route?.color ?? "var(--ink)";
 
