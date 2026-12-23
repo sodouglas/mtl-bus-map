@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StopRow } from "../../shared/liveTypes.ts";
-import { asSigned, repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
+import { asSigned, lettered, repeats, signOf, stationName, toPlaces, withoutStation } from "./stations.ts";
 
 const rows: StopRow[] = [
   ["10", "Spadina Station", -79.404, 43.6672, ["510"]],
@@ -31,6 +31,19 @@ test("a destination gives the sign's number and direction", () => {
   assert.deepEqual(signOf("West - 94A Wellesley towards Ossington Station"), { number: "94A", way: "West" });
   assert.deepEqual(signOf("Yonge-University Line towards Finch Station"), { number: null, way: null });
   assert.deepEqual(signOf("Northcliffe"), { number: null, way: null });
+  assert.deepEqual(signOf("EAST - 80B Queensway  towards Mimico GO"), { number: "80B", way: "East" });
+  assert.deepEqual(signOf("Ouest destination Station Beaubien"), { number: null, way: "West" });
+});
+
+test("a number gets its branch in Toronto and its direction in Montréal", () => {
+  const [toronto, montreal] = [{ bound: "bound" }, {}];
+  assert.equal(lettered(toronto, { short: "100", mode: "bus" }, "South - 100B Flemingdon Park towards Pape Station via Linkwood"), "100B");
+  assert.equal(lettered(toronto, { short: "7", mode: "bus" }, "North - 7 Bathurst towards Steeles"), "7");
+  assert.equal(lettered(toronto, { short: "52", mode: "bus" }, "Terminal 3 Only"), "52");
+  assert.equal(lettered(montreal, { short: "165", mode: "bus" }, "North towards Station Ville-de-Mont-Royal"), "165N");
+  assert.equal(lettered(montreal, { short: "18", mode: "bus" }, "Ouest destination Station Beaubien"), "18W");
+  assert.equal(lettered(montreal, { short: "165", mode: "bus" }, undefined), "165");
+  assert.equal(lettered(montreal, { short: "2", mode: "subway" }, "North towards Montmorency"), "2");
 });
 
 test("the same name far apart is two stations", () => {
