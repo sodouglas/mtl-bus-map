@@ -1,12 +1,10 @@
 /** Line badges drawn to an image, so station names on the map can carry them. */
 import type { StyleImageMetadata } from "maplibre-gl";
 import type { NetworkRoute } from "../../shared/liveTypes";
-
-/** For bus and streetcar numbers: bold and condensed, as on stop poles. Lines keep Geist. TTC's own (Swiss 721) isn't free; this is close. */
-export const NUMBERS = '"Roboto Condensed", "Geist Variable", system-ui, sans-serif';
+import type { City } from "./cities";
 
 /** Canvases don't wait for a font, so this must finish before the first number is drawn. */
-export const numbersReady = () => document.fonts.load(`700 24px ${NUMBERS}`, "0").catch(() => []);
+export const numbersReady = ({ line, route }: City["numbers"]) => Promise.all([line, route].map((font) => document.fonts.load(`700 24px ${font}`, "0"))).catch(() => []);
 
 /** Black or white text, whichever reads better on a line's colour. */
 export function ink(hex: string): string {
@@ -38,14 +36,14 @@ export function mix(from: string, to: string, part: number): string {
 }
 
 /** A row of round badges at twice their shown size (18 px, 3 px apart). */
-export function badgeStrip(routes: NetworkRoute[]): ImageData {
+export function badgeStrip(routes: NetworkRoute[], font: string): ImageData {
   const size = 36;
   const step = size + 6;
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, routes.length * step - 6);
   canvas.height = size;
   const c = canvas.getContext("2d")!;
-  c.font = '700 24px "Geist Variable", system-ui, sans-serif';
+  c.font = `700 24px ${font}`;
   c.textAlign = "center";
   c.textBaseline = "middle";
   routes.forEach((r, i) => {

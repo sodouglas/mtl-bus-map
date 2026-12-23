@@ -62,8 +62,12 @@ export interface City {
   models: Record<string, Vehicle>;
   /** The colours on the agency's signs, by the colour in its schedule files, where the two differ. */
   signs?: Record<string, string>;
+  /** Fonts close to the ones on the agency's signs, for the numbers of lines and of bus and streetcar routes. */
+  numbers: { line: string; route: string };
   credit: string;
 }
+
+const GEIST = '"Geist Variable", system-ui, sans-serif';
 
 export const CITIES: Record<City["id"], City> = {
   toronto: {
@@ -75,6 +79,8 @@ export const CITIES: Record<City["id"], City> = {
     models: { S1: "rocket", S2: "t1", S4: "rocket", S5: "freedom", S6: "citadis", streetcar: "outlook", bus: "ttc-bus" },
     // Lines 1, 2, 4, 5 and 6 as drawn in TTC's Signage and Wayfinding Standards (November 2023), 3.5.1. Bus and streetcar colours already match.
     signs: { "#d5c82b": "#ffcb05", "#008000": "#00a651", "#b300b3": "#b30075", "#ff8000": "#f58220", "#808080": "#939598" },
+    // TTC's own for routes is Swiss 721, which isn't free.
+    numbers: { line: GEIST, route: `"Roboto Condensed", ${GEIST}` },
     credit: "Transit data: TTC, Open Government Licence – Toronto",
   },
   montreal: {
@@ -88,6 +94,8 @@ export const CITIES: Record<City["id"], City> = {
     // The Blue line's trains are shorter. Green mixes both kinds; most of its trains are Azur.
     trainOn: { S5: [6, 17, 2.5, 3.6] },
     models: { S1: "azur", S2: "azur", S4: "mr73", S5: "mr73", bus: "stm-bus" },
+    // STM's own is FF Transit, which isn't free. This is Mukta, set up in live.css.
+    numbers: { line: `"Mukta Signs", ${GEIST}`, route: `"Mukta Signs", ${GEIST}` },
     credit: "Transit data: STM, REM and exo, CC BY 4.0",
   },
 };

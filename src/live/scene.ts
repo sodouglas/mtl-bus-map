@@ -178,7 +178,7 @@ export class Scene {
   constructor(container: HTMLElement, city: City, theme: Theme) {
     this.city = city;
     this.theme = theme;
-    this.layer = new VehicleLayer(city.centre);
+    this.layer = new VehicleLayer(city.centre, city.numbers);
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
@@ -206,7 +206,7 @@ export class Scene {
     this.me = new maplibregl.Marker({ element: el("me") });
 
     this.layer.onFrame = () => this.frame();
-    this.map.on("style.load", () => void numbersReady().then(() => !this.gone && this.setup()));
+    this.map.on("style.load", () => void numbersReady(city.numbers).then(() => !this.gone && this.setup()));
     this.map.on("click", (e) => this.click(e.point));
     this.map.on("wheel", (e) => {
       // Zooming in on the train you follow shouldn't lose it.
@@ -346,7 +346,7 @@ export class Scene {
       const named = stations.map((p) => {
         const serving = asSigned(p.routes.flatMap((id) => this.routes.get(id) ?? []));
         const badges = `lines ${p.routes.join(" ")}`;
-        if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving), { pixelRatio: 2 });
+        if (!this.map.hasImage(badges)) this.map.addImage(badges, badgeStrip(serving, this.city.numbers.line), { pixelRatio: 2 });
         return point([p.lon, p.lat], { id: p.id, name: p.name, badges, lines: serving.length, outside: this.numbers(p.outside, 6) });
       });
       this.source("station-names").setData(lines(named));
