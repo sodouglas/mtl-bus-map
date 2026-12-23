@@ -120,6 +120,9 @@ h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
 .count { font-size: 14px; font-weight: var(--regular); letter-spacing: 0; color: var(--dim); }
 .count b { margin-right: 3px; color: var(--ink); font-size: 28px; font-weight: var(--strong); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .panel h2 { display: flex; justify-content: space-between; align-items: center; min-height: 28px; margin: 12px -12px 0; padding: 0 12px; border-block: 1px solid var(--line); background: var(--head); font-size: 12px; font-weight: var(--regular); color: var(--dim); }
+/* Each stays up while its rows scroll, until the next one takes its place. The panel's padding counts, so -12px is its top edge. Over the dots of a list of stops. */
+.panel h2 { position: sticky; z-index: 2; top: -12px; }
+.panel .row { scroll-margin-top: 40px; }
 .note, .lead { margin: 10px 0; color: var(--dim); font-size: 13px; }
 .panel .page > :last-child { margin-bottom: 0; }
 .link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -194,9 +197,6 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .alerts + .around h2 { margin-top: 0; border-top: 0; }
 /* Tall from the start, so that opening the panel and loading the list don't change its height twice. */
 .around { min-height: 300px; }
-/* Stays up while the rows scroll. The panel's padding counts, so -12px is its top edge. */
-.around h2 { position: sticky; z-index: 1; top: -12px; }
-.around .row { scroll-margin-top: 40px; }
 /* One line each, so that more fit: a long stop name gives way, its distance doesn't. */
 .around .from { display: flex; gap: 8px; white-space: nowrap; }
 .around .badge { flex: none; min-width: 42px; font-size: 17px; line-height: 24px; }
@@ -390,7 +390,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   /* Lies in the panel's top padding and stays there while the list scrolls under it. */
   .grip { position: sticky; z-index: 3; top: -12px; display: grid; place-items: center; height: 12px; margin: -12px -12px 0; background: var(--solid); pointer-events: none; }
   .grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); }
-  .around h2 { top: 0; }
+  .panel h2 { top: 0; }
   .onward { margin-bottom: calc(-12px - env(safe-area-inset-bottom)) !important; padding-bottom: env(safe-area-inset-bottom); }
   .compass { display: none; }
   .count--told ~ .find { padding-right: 38px; }
