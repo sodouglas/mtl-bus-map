@@ -111,6 +111,7 @@ svg { flex: none; }
 .panel--small .page > :not(h1, .keep) { display: none; }
 .panel--small .page > :last-child, .panel--small .page > h1:not(:has(~ .keep)) { margin-bottom: 0; }
 .panel--small :is(.actions, .find) { margin-bottom: 0; }
+.panel--small .modes { margin-bottom: -12px; border-bottom: 0; }
 
 h1 { margin: 0 0 12px; padding-right: 30px; font-size: 20px; line-height: 26px; font-weight: var(--strong); letter-spacing: -0.02em; text-wrap: balance; }
 h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
@@ -119,6 +120,9 @@ h1 .badge { margin-right: 4px; font-size: 18px; vertical-align: 1px; }
 .count { font-size: 14px; font-weight: var(--regular); letter-spacing: 0; color: var(--dim); }
 .count b { margin-right: 3px; color: var(--ink); font-size: 28px; font-weight: var(--strong); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .panel h2 { display: flex; justify-content: space-between; align-items: center; min-height: 28px; margin: 12px -12px 0; padding: 0 12px; border-block: 1px solid var(--line); background: var(--head); font-size: 12px; font-weight: var(--regular); color: var(--dim); }
+/* Each stays up while its rows scroll, until the next one takes its place. The panel's padding counts, so -12px is its top edge. Over the dots of a list of stops. */
+.panel h2 { position: sticky; z-index: 2; top: -12px; }
+.panel .row { scroll-margin-top: 40px; }
 .note, .lead { margin: 10px 0; color: var(--dim); font-size: 13px; }
 .panel .page > :last-child { margin-bottom: 0; }
 .link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -155,13 +159,17 @@ h1 + .lines { display: flex; margin: -4px 0 12px; }
 h1 + .lines .badge { font-size: 15px; line-height: 20px; }
 h1 + .lines .badge--subway { width: 20px; font-size: 13px; line-height: 20px; }
 
+/* The filter below says how many trains there are, so the heading is only for screen readers, and the search takes its row. */
+.count--told { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.count--told ~ .find { padding-right: 34px; }
+.panel:has(.count--told) .fold { top: 14px; }
 .find { display: flex; gap: 8px; }
 .find input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--well); }
 .find input:hover { border-color: var(--edge); }
 input::placeholder { color: var(--dim); opacity: 1; }
-.quiet, .find button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; font-weight: var(--medium); }
+.quiet { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; font-weight: var(--medium); }
 .quiet { width: 100%; margin-top: 8px; }
-.quiet:hover, .find button:hover { background: var(--raised); }
+.quiet:hover { background: var(--raised); }
 .chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin: 0 -12px; background: var(--line); }
 .chips button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: calc(var(--row) - 4px); background: var(--solid); font-size: 13px; font-weight: var(--medium); font-variant-numeric: tabular-nums; }
 .chips button:hover { background: var(--raised); }
@@ -178,26 +186,45 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .row-main .closed { color: var(--closed); }
 .row-side { color: var(--dim); font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .eta { font-size: 16px; font-weight: var(--strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.eta { text-align: right; }
+.eta small { display: block; color: var(--dim); font-size: 12px; font-weight: var(--regular); }
 .eta--missed { color: var(--dim); font-weight: var(--regular); }
 .chevron { color: var(--dim); rotate: -90deg; transition: rotate 0.2s; stroke-width: 1.75; }
 .chevron--open { rotate: 0deg; }
 
-.modes { display: flex; margin: 12px -12px 0; border-top: 1px solid var(--line); }
-.panel .list + h2, .list + .modes, .chips + .modes { margin-top: 0; }
+.modes { display: flex; margin: 12px -12px 0; border-block: 1px solid var(--line); }
+.modes + h2, .modes + .around h2 { margin-top: -1px; }
+.alerts + .around h2 { margin-top: 0; border-top: 0; }
+/* Tall from the start, so that opening the panel and loading the list don't change its height twice. */
+.around { min-height: 300px; }
+/* One line each, so that more fit: a long stop name gives way, its distance doesn't. */
+.around .from { display: flex; gap: 8px; white-space: nowrap; }
+.around .badge { flex: none; min-width: 42px; font-size: 17px; line-height: 24px; }
+.around .badge--subway { min-width: 24px; margin: 0 9px; font-size: 14px; }
+.around .to { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.from > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.panel .list + h2 { margin-top: 0; }
+.modes + .alerts { margin-top: 0; }
+.modes + .alerts > :first-child { border-top: 0; }
 /* One pressed at a time. As wide as their words, so that Toronto's four fit. */
 .modes button { flex: 1 1 auto; min-height: 52px; padding: 0 9px; text-align: left; }
 .modes button:first-child { padding-left: 12px; }
 .modes button + button { border-left: 1px solid var(--line); }
 .modes span { display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12px; line-height: 16px; }
 .modes b { display: block; font-weight: var(--medium); line-height: 20px; font-variant-numeric: tabular-nums; }
-.modes i { width: 8px; height: 8px; }
+.modes i { width: 8px; height: 8px; background: var(--c); }
+/* Hollow: running, but not on the map until you zoom in or pick it. */
+.modes .off { background: none; box-shadow: 0 0 0 1.5px var(--c) inset; }
+/* Up close the city's totals mean nothing, so it is one line of words. */
+.modes--local button { min-height: var(--control); }
 .modes [aria-pressed="true"] { background: var(--raised); }
 .modes [aria-pressed="true"] span { color: var(--ink); }
 /* Never the grey of the chosen one: a phone keeps the hover on the last button tapped, so two would look chosen. */
 @media (hover: hover) { .modes button:hover span { color: var(--ink); } }
 .modes:has(:not(:first-child)[aria-pressed="true"]) [aria-pressed="false"] b { color: var(--dim); }
 .onward { display: flex; align-items: center; justify-content: space-between; min-height: 40px; margin: 0 -12px -12px !important; padding: 0 12px; color: inherit; text-decoration: none; }
-.list + .onward, .note + .onward { margin-top: 12px !important; }
+.chips + .onward { margin-top: 0 !important; border-top: 1px solid var(--line); }
+.list + .onward, .note + .onward, .modes + .onward { margin-top: 12px !important; }
 .onward:hover { background: var(--raised); }
 
 /* Service alerts */
@@ -338,7 +365,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
 @media (pointer: coarse), (max-width: 767px) {
   :root { --row: 44px; --control: 44px; }
   .stops .row, .chips button, .more { min-height: 44px; }
-  .find input, .find button, .quiet, .onward, .neighbours .row { min-height: 44px; }
+  .find input, .quiet, .onward, .neighbours .row { min-height: 44px; }
   .find input { height: 44px; font-size: 16px; }
   .fold { top: 2px; right: 2px; width: 44px; height: 44px; }
   .close ~ .fold { right: 46px; }
@@ -363,8 +390,12 @@ input::placeholder { color: var(--dim); opacity: 1; }
   /* Lies in the panel's top padding and stays there while the list scrolls under it. */
   .grip { position: sticky; z-index: 3; top: -12px; display: grid; place-items: center; height: 12px; margin: -12px -12px 0; background: var(--solid); pointer-events: none; }
   .grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); }
+  .panel h2 { top: 0; }
   .onward { margin-bottom: calc(-12px - env(safe-area-inset-bottom)) !important; padding-bottom: env(safe-area-inset-bottom); }
   .compass { display: none; }
+  .count--told ~ .find { padding-right: 38px; }
+  .panel:has(.count--told) .fold { top: 12px; }
+  .panel--small .modes { margin-bottom: calc(-12px - env(safe-area-inset-bottom)); border-bottom: 0; }
   .status { flex: 1; padding: 0 6px; border: 0; }
   .tag { max-width: 84vw; }
   .tag b, .tag span { overflow: hidden; text-overflow: ellipsis; }

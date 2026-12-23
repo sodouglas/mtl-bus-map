@@ -62,10 +62,11 @@ export function mapStyle(theme: Theme, sky: Sky | null = null): StyleSpecificati
           "fill-extrusion-color": c.building,
           "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, ["coalesce", ["get", "render_height"], 6]],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": 0.6,
+          // More while riding along: see `setCamera` in scene.ts.
+          "fill-extrusion-opacity": 0.25,
         },
       },
-      { id: "street-names", type: "symbol", ...src, "source-layer": "transportation_name", minzoom: 14, layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": font, "text-size": 11 }, paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.2 } },
+      { id: "street-names", type: "symbol", ...src, "source-layer": "transportation_name", minzoom: 14, filter: ["step", ["zoom"], ["in", ["get", "class"], ["literal", ["tertiary", "secondary", "primary", "trunk"]]], 16, true] as never, layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": font, "text-size": 11 }, paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.2 } },
       { id: "place-names", type: "symbol", ...src, "source-layer": "place", filter: ["in", ["get", "class"], ["literal", ["city", "town", "suburb", "neighbourhood", "quarter"]]], layout: { "text-field": ["get", "name"], "text-font": font, "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11], "text-letter-spacing": 0.04 }, paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.4 } },
     ],
   };
