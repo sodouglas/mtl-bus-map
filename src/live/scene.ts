@@ -2,8 +2,9 @@
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Mode, NetworkRoute, ShapePoint, VehicleRow } from "../../shared/liveTypes";
-import { mapStyle } from "./mapStyle";
+import { mapLight, mapStyle } from "./mapStyle";
 import type { Arrivals } from "./arrivals";
+import { hull, shadowOf, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import { badgeStrip, ink, mix, numbersReady, pill } from "./badges";
 import { along, between, distanceAt, metres, timeAt, type Gap, type Live, type Status, statusOf } from "./motion";
@@ -75,6 +76,12 @@ const CITY_ANGLE = { pitch: 35, bearing: -17 };
 const FOLLOW = { zoom: 16.7, pitch: 60, side: -32, fly: 2400 };
 /** From here in, a station's own street stops are far enough apart to name one by one. */
 const APART = 17.4;
+/** The licence of the weather that Live sky shows asks for this. */
+const WEATHER_CREDIT = 'Weather: <a href="https://eccc-msc.github.io/open-data/licence/readme_en/" target="_blank" rel="noreferrer">Environment and Climate Change Canada</a>';
+/** Longest building shadow, in metres. At sunset they would run on for kilometres. */
+const SHADOW = 110;
+/** And no more than this many times the building's height, so that low streets keep some light. */
+const STRETCH = 4;
 const unix = () => Date.now() / 1000;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lines = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
@@ -141,6 +148,7 @@ export class Scene {
   private readonly layer: VehicleLayer;
   private readonly city: City;
   private theme: Theme;
+  private sky: Sky | null;
   private ready = false;
   private gone = false;
   private queue: (() => void)[] = [];
@@ -188,15 +196,17 @@ export class Scene {
   /** The route the map's own layers show as lit. */
   private litShown: string | null = null;
 
-  constructor(container: HTMLElement, city: City, theme: Theme) {
+  constructor(container: HTMLElement, city: City, theme: Theme, sky: Sky | null) {
     this.city = city;
     this.theme = theme;
+    this.sky = sky;
     this.layer = new VehicleLayer(city.centre, city.numbers);
+    this.layer.setSky(sky);
     this.map = new maplibregl.Map({
       // Windows and doors are a pixel or two wide: ordinary screens need the smoothing, sharp ones don't.
       canvasContextAttributes: { antialias: devicePixelRatio < 2 },
       container,
-      style: mapStyle(theme),
+      style: mapStyle(theme, sky),
       center: (container.clientWidth < 768 && city.phoneCentre) || city.centre,
       zoom: city.zoom[container.clientWidth < 768 ? 1 : 0],
       ...CITY_ANGLE,
@@ -204,7 +214,7 @@ export class Scene {
       minZoom: 9.5,
       attributionControl: false,
     });
-    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: [city.credit, INSPIRED_BY] }), "bottom-right");
+    this.map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: [city.credit, INSPIRED_BY, WEATHER_CREDIT] }), "bottom-right");
     // Credits stay folded into their "i" until pressed; the intro names OpenStreetMap, which its rules ask for. MapLibre opens them only while adding "maplibregl-compact" itself.
     const credit = container.querySelector(".maplibregl-ctrl-attrib");
     credit?.classList.add("maplibregl-compact");
@@ -225,6 +235,14 @@ export class Scene {
     this.me = new maplibregl.Marker({ element: el("me") });
 
     this.layer.onFrame = () => this.frame();
+    this.layer.clear = () => {
+      const { clientWidth: right, clientHeight } = this.map.getContainer();
+      const over = this.covers();
+      if (!over) return { left: 0, top: 0, right, bottom: clientHeight };
+      return right < 768 ? { left: 0, top: over.top.bottom, right, bottom: over.bar.top } : { left: over.panel.right, top: 0, right, bottom: clientHeight };
+    };
+    this.map.on("moveend", () => this.castShadows());
+    this.map.on("idle", () => this.castShadows());
     this.map.on("style.load", () => void numbersReady(city.numbers).then(() => !this.gone && this.setup()));
     this.map.on("click", (e) => this.click(e.point));
     this.map.on("wheel", (e) => {
@@ -256,10 +274,12 @@ export class Scene {
 
   private setup(): void {
     const empty = lines([]);
-    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit", "catch-stops"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
+    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit", "catch-stops", "shadows"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const look = LAYERS[this.theme];
+    // Flat boxes, not a fill: where two shadows meet they must not add up.
+    this.map.addLayer({ id: "shadows", type: "fill-extrusion", source: "shadows", minzoom: 14.5, paint: { "fill-extrusion-color": "#4a4ea0", "fill-extrusion-height": 0.1, "fill-extrusion-vertical-gradient": false, "fill-extrusion-opacity": 0 } }, "buildings");
     this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": this.networkOpacity() } }, "buildings");
     for (const from of ["network", "focus"]) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
@@ -321,13 +341,19 @@ export class Scene {
   }
 
   /** Recolours the map where it stands, so the view and everything on it stay put. */
-  setTheme(theme: Theme): void {
+  setTheme(theme: Theme, sky: Sky | null): void {
     this.whenReady(() => {
-      if (theme === this.theme) return;
+      if (theme === this.theme && sky === this.sky) return;
+      const same = theme === this.theme;
       this.theme = theme;
-      for (const { id, paint } of mapStyle(theme).layers) {
+      this.sky = sky;
+      this.layer.setSky(sky);
+      this.map.setLight(mapLight(sky));
+      for (const { id, paint } of mapStyle(theme, sky).layers) {
         for (const [name, value] of Object.entries(paint ?? {})) if (name.endsWith("-color")) this.map.setPaintProperty(id, name as never, value as never);
       }
+      this.castShadows();
+      if (same) return;
       const look = LAYERS[theme];
       for (const id of ["network-bed", "focus-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
       for (const id of ["live-stop-names", "focus-stop-names", "catch-stop-names", "station-names"]) {
@@ -337,6 +363,32 @@ export class Scene {
       this.map.setLayoutProperty("pin", "icon-image", `pill-${theme}`);
       this.map.setPaintProperty("pin", "text-color", look.onPin);
     });
+  }
+
+  /** What the shadows on the map were drawn for, so they are only redrawn when the view or the sun has moved. */
+  private castFor = "";
+
+  /** Every building in view throws its shadow away from the real sun, as long as the sun is low. */
+  private castShadows(): void {
+    if (!this.ready || this.gone) return;
+    const cast = this.map.getZoom() >= 14.5 ? (this.sky?.cast ?? 0) : 0;
+    const buildings = cast ? this.map.queryRenderedFeatures({ layers: ["buildings"] }) : [];
+    const { lng, lat } = this.map.getCenter();
+    const key = cast ? [lng.toFixed(5), lat.toFixed(5), this.map.getZoom().toFixed(2), this.map.getBearing().toFixed(0), this.sky!.sun.altitude.toFixed(1), buildings.length].join() : "";
+    if (key === this.castFor) return;
+    this.castFor = key;
+    this.map.setPaintProperty("shadows", "fill-extrusion-opacity", 0.3 * cast);
+    const [east, north] = cast ? shadowOf(this.sky!.sun) : [0, 0];
+    const metre = 1 / 111_320;
+    const across = metre / Math.cos((lat * Math.PI) / 180);
+    const shapes = buildings.flatMap(({ geometry: g, properties }) => {
+      const tall = Number(properties.render_height ?? 6);
+      const long = Math.hypot(east, north);
+      const k = Math.min(tall * long, tall * STRETCH, SHADOW) / long;
+      const rings = g.type === "Polygon" ? [g.coordinates[0]] : g.type === "MultiPolygon" ? g.coordinates.map((p) => p[0]) : [];
+      return rings.map((ring) => hull([...ring, ...ring.map(([x, y]) => [x + east * k * across, y + north * k * metre])]));
+    });
+    this.source("shadows").setData(lines(shapes.map((ring) => ({ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } }))));
   }
 
   private whenReady(f: () => void): void {

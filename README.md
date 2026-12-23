@@ -14,6 +14,7 @@ A live 3D map of transit in Toronto and Montréal, at [routely.ca](https://route
 - Pick your stop and it suggests when to leave, from a rough walking estimate.
 - Shows long gaps, bunched vehicles and service alerts.
 - Every view has its own link, so you can share a stop, a route or a trip.
+- An optional Live sky appearance: the map follows the sun and the weather over the city.
 
 **Route map ([routely.ca/map](https://routely.ca/map))**
 
@@ -100,6 +101,7 @@ Every push to `main` deploys two copies of the site:
 
 - TTC: [Open Government Licence – Toronto](https://open.toronto.ca/open-data-licence/)
 - STM, REM and exo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Weather for the Live sky appearance: Environment and Climate Change Canada, [Data Server End-use Licence](https://eccc-msc.github.io/open-data/licence/readme_en/)
 - Maps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, with tiles from [OpenFreeMap](https://openfreemap.org) on the live map
 - Place search on the route map: [Photon](https://photon.komoot.io)
 

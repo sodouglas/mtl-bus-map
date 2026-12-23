@@ -6,6 +6,7 @@ import type { Mode, ShapePoint } from "../../shared/liveTypes";
 import { ink } from "./badges";
 import type { City } from "./cities";
 import { pieceGeometry, type Piece } from "./models";
+import type { Sky } from "./sky";
 
 const EARTH = 40075016.686;
 const mercX = (lon: number) => (180 + lon) / 360;
@@ -143,6 +144,15 @@ export class VehicleLayer implements CustomLayerInterface {
   private readonly model: THREE.Matrix4;
   /** Metres east and north of the city centre: small numbers, so the GPU keeps its precision. */
   private readonly local: (lon: number, lat: number) => [number, number];
+  private readonly ambient = new THREE.HemisphereLight(0xffffff, 0xb4b9c2);
+  private readonly sun = new THREE.DirectionalLight(0xffffff);
+  /** Clouds' shadows drifting over the ground, under everything else drawn here. */
+  private readonly clouds: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The sun's light spreading over the map from its side of the screen, and the sun itself when low. */
+  private readonly glare: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private sky: Sky | null = null;
+  /** The part of the map no panel covers, in CSS pixels. The sun sits on its edge. */
+  clear: () => { left: number; right: number; top: number; bottom: number } = () => ({ left: 0, top: 0, right: this.map!.getContainer().clientWidth, bottom: this.map!.getContainer().clientHeight });
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
   private readonly spot = new THREE.Vector4();
@@ -154,10 +164,66 @@ export class VehicleLayer implements CustomLayerInterface {
     const oy = mercY(lat0);
     this.local = (lon, lat) => [(mercX(lon) - ox) / unit, (oy - mercY(lat)) / unit];
     this.model = new THREE.Matrix4().makeTranslation(ox, oy, 0).scale(new THREE.Vector3(unit, -unit, unit));
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb4b9c2, 2.9));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.9);
-    sun.position.set(-0.6, -0.8, 1.4);
-    this.scene.add(sun);
+    this.scene.add(this.ambient, this.sun);
+
+    this.clouds = new THREE.Mesh(
+      new THREE.PlaneGeometry(160_000, 160_000),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { time: { value: 0 }, dark: { value: 0 } },
+        vertexShader: `
+          varying vec2 at;
+          void main() { at = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform float time; uniform float dark; varying vec2 at;
+          float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+          float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+          }
+          void main() {
+            vec2 p = (at - time * vec2(12.0, 5.0)) / 1700.0;
+            float n = noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.3 + noise(p * 4.3 + 19.0) * 0.15;
+            gl_FragColor = vec4(0.1, 0.13, 0.2, dark * smoothstep(0.47, 0.68, n));
+          }`,
+      }),
+    );
+    // The far corner of the depth range, so vehicles stay in front of it.
+    this.glare = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { at: { value: new THREE.Vector2() }, span: { value: 1 }, size: { value: 1 }, disc: { value: 0 }, stops: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) } },
+        vertexShader: "void main() { gl_Position = vec4(position.xy, 0.9999, 1.0); }",
+        fragmentShader: `
+          uniform vec2 at; uniform float span; uniform float size; uniform float disc; uniform vec4 stops[4];
+          void main() {
+            float px = distance(gl_FragCoord.xy, at);
+            float d = px / span;
+            vec4 c = mix(stops[0], stops[1], smoothstep(0.0, 0.3, d));
+            c = mix(c, stops[2], smoothstep(0.22, 0.68, d));
+            c = mix(c, stops[3], smoothstep(0.55, 1.1, d));
+            float halo = disc * 0.85 * exp(-max(0.0, px - size) / (size * 1.3));
+            c = mix(c, vec4(1.0, 0.86, 0.52, 1.0), halo);
+            c = mix(c, vec4(1.0, 0.97, 0.84, 1.0), disc * (1.0 - smoothstep(size - 1.5, size + 1.5, px)));
+            // A trace of noise, or wide gradients show bands.
+            float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+            gl_FragColor = vec4(c.rgb + grain / 160.0, c.a);
+          }`,
+      }),
+    );
+    this.glare.frustumCulled = false;
+    this.glare.renderOrder = -3;
+    this.glare.visible = false;
+    this.scene.add(this.glare);
+    this.clouds.frustumCulled = false;
+    this.clouds.renderOrder = -2;
+    this.clouds.visible = false;
+    this.scene.add(this.clouds);
+    this.setSky(null);
 
     this.mesh = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), MAX_CARS);
     this.mesh.frustumCulled = false;
@@ -251,6 +317,47 @@ export class VehicleLayer implements CustomLayerInterface {
   onRemove(): void {
     this.renderer?.dispose();
     this.renderer = null;
+  }
+
+  /** Lights vehicles from where the sun really is. They dim at night, but never so far that they get lost. */
+  setSky(sky: Sky | null): void {
+    this.sky = sky;
+    this.glare.visible = !!sky && sky.glow.some((s) => s[3] > 0.01);
+    sky?.glow.forEach((s, i) => (this.glare.material.uniforms.stops.value as THREE.Vector4[])[i].set(...s));
+    this.glare.material.uniforms.disc.value = sky?.disc ?? 0;
+    this.clouds.visible = !!sky?.shadows;
+    this.clouds.material.uniforms.dark.value = 0.2 * (sky?.shadows ?? 0);
+    if (!sky) {
+      this.ambient.intensity = 2.9;
+      this.sun.intensity = 1.9;
+      this.sun.color.set(0xffffff);
+      this.sun.position.set(-0.6, -0.8, 1.4);
+      return;
+    }
+    const { azimuth, altitude, power, color } = sky.sun;
+    const a = (azimuth * Math.PI) / 180;
+    this.ambient.intensity = 2.2 + 0.7 * power;
+    this.sun.intensity = 0.6 + 1.8 * power;
+    this.sun.color.set(color);
+    // Never lower than this, or roofs would go black.
+    this.sun.position.set(Math.sin(a), Math.cos(a), Math.tan((Math.max(28, altitude) * Math.PI) / 180));
+  }
+
+  /** Puts the sun on the edge of the clear map, in its true direction however the map is turned. */
+  private placeSun(map: MapLibreMap, sky: Sky): void {
+    const { left, right, top, bottom } = this.clear();
+    const turn = ((sky.sun.azimuth - map.getBearing()) * Math.PI) / 180;
+    const x = Math.sin(turn);
+    const y = -Math.cos(turn) * Math.cos((map.getPitch() * Math.PI) / 180);
+    const [w, h] = [(right - left) / 2, (bottom - top) / 2];
+    // Set, it sinks past the edge and leaves its glow.
+    const out = Math.min(w / Math.max(1e-6, Math.abs(x)), h / Math.max(1e-6, Math.abs(y))) * (0.88 + 0.07 * Math.max(0, 1 - Math.max(-6, sky.sun.altitude)));
+    const canvas = map.getCanvas();
+    const k = canvas.width / canvas.clientWidth;
+    const u = this.glare.material.uniforms;
+    (u.at.value as THREE.Vector2).set((left + w + x * out) * k, canvas.height - (top + h + y * out) * k);
+    u.span.value = 1.05 * Math.hypot(right - left, bottom - top) * k;
+    u.size.value = Math.max(20, Math.min(w, h) * 0.13) * k;
   }
 
   setTrail(shape: ShapePoint[] | null, color: string): void {
@@ -415,6 +522,9 @@ export class VehicleLayer implements CustomLayerInterface {
     }
     this.points.geometry.setDrawRange(0, b);
     position.needsUpdate = look.needsUpdate = ahead.needsUpdate = true;
+
+    if (this.sky && this.glare.visible) this.placeSun(this.map, this.sky);
+    if (this.clouds.visible) this.clouds.material.uniforms.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 3600;
 
     const u = this.ribbon.material.uniforms;
     if (this.trail) {

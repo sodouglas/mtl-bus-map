@@ -1,4 +1,5 @@
-import type { StyleSpecification } from "maplibre-gl";
+import type { LightSpecification, StyleSpecification } from "maplibre-gl";
+import { under, type Sky } from "./sky";
 import type { Theme } from "./theme";
 import regular from "@fontsource/geist/files/geist-latin-400-normal.woff2?url";
 import regularExt from "@fontsource/geist/files/geist-latin-ext-400-normal.woff2?url";
@@ -16,9 +17,23 @@ const COLORS: Record<Theme, Record<"ground" | "water" | "park" | "road" | "major
   light: { ground: "#e6e6e6", water: "#ccd4da", park: "#d6ded4", road: "#f7f7f7", major: "#ffffff", rail: "#cccccc", building: "#d2d2d2", text: "#5e5e5e", halo: "#ededed" },
 };
 
-/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. */
-export function mapStyle(theme: Theme): StyleSpecification {
-  const c = COLORS[theme];
+/** The map's ground under this sky. The panels take a little of it too (`--sky` in live.css). */
+export const groundOf = (sky: Sky) => under(sky, COLORS[sky.theme].ground, COLORS[sky.theme].ground);
+
+/** The light on buildings: a fixed one, or the real sun's direction. After sunset its last side stays faintly lit. */
+export const mapLight = (sky: Sky | null): LightSpecification =>
+  sky
+    ? { anchor: "map", position: [1.3, sky.sun.azimuth, Math.min(80, 90 - Math.max(0, sky.sun.altitude))], intensity: 0.15 + 0.35 * sky.sun.power, color: sky.sun.color }
+    : { anchor: "map", position: [1.3, 210, 40], intensity: 0.25, color: "#ffffff" };
+
+/** Our own quiet style over OpenFreeMap's vector tiles, so vehicles carry the only strong colour. `sky` is set while the appearance is live. */
+export function mapStyle(theme: Theme, sky: Sky | null = null): StyleSpecification {
+  const own = COLORS[theme];
+  const c = sky ? { ...own } : own;
+  if (sky) {
+    for (const name of Object.keys(own) as (keyof typeof own)[]) c[name] = under(sky, own[name], own.ground);
+    c.text = sky.text;
+  }
   const width = (z12: number, z18: number) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, z12 / 3, 12, z12, 18, z18] as never;
   const src = { source: "omt" } as const;
   const font = ["Geist Regular"];
@@ -32,7 +47,7 @@ export function mapStyle(theme: Theme): StyleSpecification {
     sources: {
       omt: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
     },
-    light: { anchor: "map", position: [1.3, 210, 40], intensity: 0.25, color: "#ffffff" },
+    light: mapLight(sky),
     layers: [
       { id: "ground", type: "background", paint: { "background-color": c.ground } },
       { id: "park", type: "fill", ...src, "source-layer": "park", paint: { "fill-color": c.park } },
