@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 interface Props {
+  /** The live map of the same city. */
+  liveMap: string;
   /** Resolves to a message for the rider, or null when all is well. */
   locate: () => Promise<string | null>;
   zoom: (by: 1 | -1) => void;
@@ -10,7 +12,7 @@ interface Props {
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 /** The bar along the bottom, in the place of the live map's. */
-export function MapDock({ locate, zoom, onHelp }: Props) {
+export function MapDock({ liveMap, locate, zoom, onHelp }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -31,7 +33,7 @@ export function MapDock({ locate, zoom, onHelp }: Props) {
   return (
     <footer className="dock">
       <p className="dock-message" role="status">{message}</p>
-      <a className="near" href={import.meta.env.BASE_URL}>
+      <a className="near" href={liveMap}>
         Live map
         <svg width="15" height="15" viewBox="0 0 24 24" {...stroke} aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
       </a>

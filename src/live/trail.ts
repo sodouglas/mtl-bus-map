@@ -3,6 +3,7 @@
  * exactly as it was. The browser's own Back button and the ones in the panel share it.
  * Back retraces one step at a time. Closing goes straight to the city panel they started from.
  */
+import { lastCity } from "./lastCity";
 import { go, hashOf, parseCity, parseView, stepsHome, type View } from "./view";
 
 /** What a view looked like: the map's position, whether it was following, and the panel's scroll. */
@@ -34,6 +35,9 @@ let replacing = false;
 let asked = -Infinity;
 
 const looks = new Map<string, Look>(read());
+// The bare address opens the city last picked. Before the first entry is noted, so that it is the way home.
+const last = location.hash || (history.state as Entry | null)?.id ? null : lastCity();
+if (last) history.replaceState(null, "", hashOf({ kind: "city" }, last));
 let here: Entry = (history.state as Entry | null)?.id ? (history.state as Entry) : stamp(null, stepsHome(location.hash, location.hash, null));
 
 function read(): [string, Look][] {

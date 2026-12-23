@@ -7,6 +7,7 @@ import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
 import { CityPanel, type Catches, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
 import { AppearanceButton } from "./Appearance";
+import { CityPicker } from "./CityPicker";
 import { Dock } from "./Dock";
 import { Falling } from "./Falling";
 import { Scene, formatDistance, type Camera, type Focus } from "./scene";
@@ -20,6 +21,7 @@ import { setZone } from "./zone";
 const NO_ROUTES: NetworkRoute[] = [];
 const NO_LIVES: Live[] = [];
 const NO_ALERTS: AlertRow[] = [];
+const CHOICES = Object.values(CITIES).map((c) => ({ id: c.id, name: c.name, agencies: c.agencies.map((a) => a.name).join(", ") }));
 
 /** The city in the link, with every clock set to its time. */
 function openCity(): City {
@@ -301,11 +303,7 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
       {sky && (sky.rain > 0 || sky.snow > 0) && <Falling rain={sky.rain} snow={sky.snow} dark={theme === "dark"} />}
       <header className="top" ref={top}>
         <a className="brand" href={import.meta.env.BASE_URL} title="Routely home"><img src={`${import.meta.env.BASE_URL}logo_med.svg`} alt="" width="22" height="22" />Routely</a>
-        <div className="cities" role="group" aria-label="City">
-          {Object.values(CITIES).map((c) => (
-            <button key={c.id} type="button" aria-pressed={c === city} title={c === city ? `See all of ${c.name}` : undefined} onClick={() => (c === city ? seeAll() : go({ kind: "city" }, c))}>{c.name}</button>
-          ))}
-        </div>
+        <CityPicker cities={CHOICES} city={city.id} onPick={(id) => go({ kind: "city" }, CITIES[id])} onWhole={seeAll} />
         <AppearanceButton city={city} now={now} looks={looks} />
       </header>
       <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>

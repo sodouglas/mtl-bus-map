@@ -1,4 +1,6 @@
 import { CITIES as LIVE, type City } from "./live/cities";
+import { lastCity } from "./live/lastCity";
+import { parseCity } from "./live/view";
 
 export interface CityConfig {
   id: string;
@@ -26,7 +28,7 @@ export const CITIES: Record<string, CityConfig> = {
   stm: {
     id: "stm",
     name: LIVE.montreal.name,
-    agency: "STM / RTL / STL / exo",
+    agency: "STM, RTL, STL, exo",
     center: [45.5017, -73.5673],
     defaultZoom: 11,
     bbox: "-74.1,45.30,-73.25,45.78",
@@ -49,4 +51,9 @@ export const CITIES: Record<string, CityConfig> = {
 
 /** In the live map's order. */
 export const CITY_LIST = [CITIES.ttc, CITIES.stm];
-export const DEFAULT_CITY = CITIES.stm;
+
+/** The city in the address, which the live map's link sets, or else the one last picked. */
+export function firstCity(): CityConfig {
+  const wanted = location.hash ? parseCity(location.hash) : lastCity();
+  return CITY_LIST.find((c) => c.live === wanted) ?? CITIES.stm;
+}
