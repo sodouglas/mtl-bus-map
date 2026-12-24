@@ -101,9 +101,11 @@ const kindOf = (r: NetworkRoute) => (r.boat ? "ferry" : KIND[r.mode]);
 /** Returns to the view the rider came from, named so they know which. `parent` is for shared links. */
 function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View }) {
   const to = from === null ? parent : parseView(from);
+  // A link can lead here from another city, whose lines and stops this one doesn't know.
+  const home = from === null ? city : parseCity(from);
   const route = to.kind === "route" || to.kind === "trip" ? routeById.get(to.route) : undefined;
   const name =
-    to.kind === "city" ? (from === null ? city : parseCity(from)).name
+    to.kind === "city" || home !== city ? home.name
     : to.kind === "stop" ? byStop.get(to.stop)?.name
     : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${kindOf(route)}`);
   return (

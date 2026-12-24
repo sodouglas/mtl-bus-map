@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { AlertRow, LiftRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
 import { liftAlerts } from "./access";
@@ -16,8 +16,8 @@ import type { Camera, Focus, Scene } from "./scene";
 import { toPlaces, type Place } from "./stations";
 import { PHONE, swipeable } from "./swipe";
 import { useLooks, type Looks } from "./theme";
-import { cameFrom, close, moved, recall, remember } from "./trail";
-import { go, parseCity, parseView } from "./view";
+import { cameFrom, close, moved, recall, remember, type Look } from "./trail";
+import { go, parseCity, parseView, type View } from "./view";
 import { setZone } from "./zone";
 
 /** The map's code is most of the page, so it loads beside the panels and the data instead of before them. */
@@ -28,28 +28,45 @@ const NO_LIVES: Live[] = [];
 const NO_ALERTS: AlertRow[] = [];
 const CHOICES = Object.values(CITIES).map((c) => ({ id: c.id, name: c.name, agencies: c.agencies.map((a) => a.name).join(", ") }));
 
-/** The city in the link, with every clock set to its time. */
-function openCity(): City {
+interface Opened {
+  city: City;
+  view: View;
+  /** The view that Back returns to. */
+  from: string | null;
+}
+
+/** What the link opens, with every clock set to its city's time. */
+function openLink(): Opened {
   const city = parseCity(location.hash);
   setZone(city.zone);
-  return city;
+  return { city, view: parseView(location.hash), from: cameFrom() };
 }
 
 export function LiveApp() {
-  const [city, setCity] = useState(openCity);
+  const [{ city, view, from }, setOpened] = useState(openLink);
+  /** How the open view looks now. The city's own map fills it in. */
+  const lookRef = useRef<() => Look | null>(() => null);
+  // Listen here, not in CityApp: a new city replaces that, which could drop the step before it was noted.
   useEffect(() => {
-    const read = () => setCity(openCity());
-    addEventListener("hashchange", read);
-    return () => removeEventListener("hashchange", read);
+    const change = () => {
+      moved(lookRef.current());
+      setOpened(openLink());
+    };
+    const leave = () => remember(lookRef.current());
+    addEventListener("hashchange", change);
+    addEventListener("pagehide", leave);
+    return () => {
+      removeEventListener("hashchange", change);
+      removeEventListener("pagehide", leave);
+    };
   }, []);
   const looks = useLooks(city);
   // A new city is a new map, so nothing from the old one can linger.
-  return <CityApp key={city.id} city={city} looks={looks} />;
+  return <CityApp key={city.id} city={city} view={view} from={from} lookRef={lookRef} looks={looks} />;
 }
 
-function CityApp({ city, looks }: { city: City; looks: Looks }) {
+function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefObject<() => Look | null>; looks: Looks }) {
   const { theme, sky } = looks;
-  const [{ view, from }, setAt] = useState(() => ({ view: parseView(location.hash), from: cameFrom() }));
 
   const network = useLoaded(loadNetwork, city);
   const stopFile = useLoaded(loadStops, city);
@@ -140,22 +157,14 @@ function CityApp({ city, looks }: { city: City; looks: Looks }) {
 
   // Leaving a view, or the page, notes how it looked so that Back can return to it.
   useEffect(() => {
-    const look = () => {
+    lookRef.current = () => {
       const map = scene?.look();
       return map ? { ...map, scroll: panel.current?.scrollTop ?? 0 } : null;
     };
-    const change = () => {
-      moved(look());
-      setAt({ view: parseView(location.hash), from: cameFrom() });
-    };
-    const leave = () => remember(look());
-    addEventListener("hashchange", change);
-    addEventListener("pagehide", leave);
     return () => {
-      removeEventListener("hashchange", change);
-      removeEventListener("pagehide", leave);
+      lookRef.current = () => null;
     };
-  }, [scene]);
+  }, [scene, lookRef]);
 
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setPlaces(places, byStop), [scene, places, byStop]);
