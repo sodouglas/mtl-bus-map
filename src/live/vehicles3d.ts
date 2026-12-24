@@ -147,7 +147,7 @@ export class VehicleLayer implements CustomLayerInterface {
   cars: Car[] = [];
   glows: Glow[] = [];
   bullets: Bullet[] = [];
-  trail: { from: number; to: number } | null = null;
+  trail: { from: number; to: number; right: number } | null = null;
 
   private renderer: THREE.WebGLRenderer | null = null;
   private map: MapLibreMap | null = null;
@@ -318,10 +318,10 @@ export class VehicleLayer implements CustomLayerInterface {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
-        uniforms: { reach: { value: 4 }, from: { value: 0 }, to: { value: 0 }, time: { value: 0 }, wave: { value: 200 }, color: { value: new THREE.Color("#ffffff") } },
+        uniforms: { reach: { value: 4 }, right: { value: 0 }, from: { value: 0 }, to: { value: 0 }, time: { value: 0 }, wave: { value: 200 }, color: { value: new THREE.Color("#ffffff") } },
         vertexShader: `
-          attribute vec2 side; attribute float along; uniform float reach; varying float d;
-          void main() { d = along; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.xy + side * reach, 0.4, 1.0); }`,
+          attribute vec2 side; attribute vec2 left; attribute float along; uniform float reach; uniform float right; varying float d;
+          void main() { d = along; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.xy + side * reach - left * right, 0.4, 1.0); }`,
         // Pulses run from the vehicle towards the stop.
         fragmentShader: `
           uniform float from; uniform float to; uniform float time; uniform float wave; uniform vec3 color; varying float d;
@@ -401,6 +401,7 @@ export class VehicleLayer implements CustomLayerInterface {
     const pts = shape.map((p) => this.local(p[0], p[1]));
     const position: number[] = [];
     const side: number[] = [];
+    const left: number[] = [];
     const along: number[] = [];
     const index: number[] = [];
     pts.forEach(([x, y], i) => {
@@ -411,12 +412,14 @@ export class VehicleLayer implements CustomLayerInterface {
       const ny = (bx - ax) / len;
       position.push(x, y, 0, x, y, 0);
       side.push(nx, ny, -nx, -ny);
+      left.push(nx, ny, nx, ny);
       along.push(shape[i][2], shape[i][2]);
       if (i) index.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i - 1, 2 * i + 1, 2 * i);
     });
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
     g.setAttribute("side", new THREE.Float32BufferAttribute(side, 2));
+    g.setAttribute("left", new THREE.Float32BufferAttribute(left, 2));
     g.setAttribute("along", new THREE.Float32BufferAttribute(along, 1));
     g.setIndex(index);
     this.ribbon.geometry.dispose();
@@ -581,6 +584,7 @@ export class VehicleLayer implements CustomLayerInterface {
       const mpp = metresPerPixel(this.map);
       u.from.value = this.trail.from;
       u.to.value = this.trail.to;
+      u.right.value = this.trail.right;
       u.reach.value = Math.max(1.4, 3.5 * mpp);
       u.wave.value = Math.max(120, 220 * mpp);
       u.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 1000;
@@ -593,6 +597,6 @@ export class VehicleLayer implements CustomLayerInterface {
   }
 }
 
-export function metresPerPixel(map: MapLibreMap): number {
-  return (EARTH * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+export function metresPerPixel(map: MapLibreMap, zoom = map.getZoom()): number {
+  return (EARTH * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (512 * 2 ** zoom);
 }

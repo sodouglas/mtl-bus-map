@@ -69,6 +69,15 @@ const LEAST: Record<Mode, [number, number]> = { subway: [34, 7], streetcar: [22,
 const OUTLINE = 1.5;
 /** Least metres from the middle of the line to a train's side. Both directions share one line in the schedules, so each keeps right of it or they would run through each other. */
 const CLEAR = 0.4;
+/** Where a line opens into two tracks, and where its trains turn from its colour to their real paint. */
+const TRACK = { opens: [12.6, 14], painted: [15, 15.7], zooms: [10, 12.6, 14, 14.5, 15, 15.7, 16, 17, 17.5, 18, 18.5, 19, 20, 21] } as const;
+/** The track bed is dark in both themes, so dark lines such as Vancouver's Expo Line are drawn lighter on it. */
+const onTrack = (color: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return 0.3 * r + 0.59 * g + 0.11 * b < 75 ? mix(color, "#ffffff", 0.4) : color;
+};
+const between01 = (x: number, from: number, to: number) => Math.max(0, Math.min(1, (x - from) / (to - from)));
+const mixed = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Vehicles turn from their colour to their real paint between these multiples of their least width. */
 const REAL = [1.4, 1.9];
 const GLIDE = 30;
@@ -304,15 +313,16 @@ export class Scene {
     // Flat boxes, not a fill: where two shadows meet they must not add up.
     this.map.addLayer({ id: "shadows", type: "fill-extrusion", source: "shadows", minzoom: 14.5, paint: { "fill-extrusion-color": "#4a4ea0", "fill-extrusion-height": 0.1, "fill-extrusion-vertical-gradient": false, "fill-extrusion-opacity": 0 } }, "buildings");
     this.map.addLayer({ id: "network", type: "line", source: "network", filter: ["!=", ["get", "mode"], "subway"], layout: round, paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "mode"], "streetcar", 1.8, 0.8], "line-opacity": this.networkOpacity() } }, "buildings");
-    for (const from of ["network", "focus"]) {
+    for (const from of ["network", "focus"] as const) {
       const only = from === "network" ? { filter: ["==", ["get", "mode"], "subway"] as never } : {};
-      this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": look.bed, "line-width": wide(6, 20) } }, "buildings");
-      this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(1.6, 4), "line-opacity": 0.55 } }, "buildings");
+      this.map.addLayer({ id: `${from}-bed`, type: "line", source: from, ...only, layout: round, paint: { "line-color": look.bed } }, "buildings");
+      this.map.addLayer({ id: `${from}-core`, type: "line", source: from, ...only, layout: round, paint: { "line-color": ["get", "color"] } }, "buildings");
     }
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     // Pointing at a vehicle: a veil over every street and line, then its own route on top. Opacity fades by itself.
     this.map.addLayer({ id: "veil", type: "background", paint: { "background-color": "#000000", "background-opacity": 0, "background-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
-    this.map.addLayer({ id: "lit", type: "line", source: "lit", layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(2, 6), "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
+    this.map.addLayer({ id: "lit", type: "line", source: "lit", layout: round, paint: { "line-color": ["get", "color"], "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
+    this.layTrack("network", this.usual);
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
@@ -428,7 +438,7 @@ export class Scene {
     this.whenReady(() =>
       this.source("network").setData(
         // Night routes duplicate day ones, so the city view leaves them out.
-        lines(sorted.filter((r) => !isNight(this.city, r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? r.color : MODE_COLOR[r.mode], mode: r.mode, route: r.id })))),
+        lines(sorted.filter((r) => !isNight(this.city, r.short)).flatMap((r) => r.lines.map((l) => line(l, { color: r.mode === "subway" ? onTrack(r.color) : MODE_COLOR[r.mode], mode: r.mode, route: r.id, painted: r.id in this.city.models })))),
       ),
     );
   }
@@ -569,6 +579,39 @@ export class Scene {
     this.onNear(modes);
   }
 
+  /** How much larger than usual trains are drawn on the city map. */
+  private get usual(): number {
+    return this.city.live ? 1 : 1.2;
+  }
+
+  /**
+   * From afar a line is one thin stroke, clearly narrower than its trains. Closer in it opens into its two tracks, each under
+   * the trains that run on it. Its colour fades while trains are the same colour, and comes back once they wear their real paint.
+   */
+  private layTrack(from: "network" | "focus", boost: number): void {
+    const by = (value: (zoom: number) => unknown) => ["interpolate", ["linear"], ["zoom"], ...TRACK.zooms.flatMap((z) => [z, value(z)])] as never;
+    const mpp = (z: number) => metresPerPixel(this.map, z);
+    const train = (z: number) => Math.max(3 / mpp(z), this.least("subway", boost, z)[1]);
+    const middle = (z: number) => train(z) / 2 + Math.max(CLEAR / mpp(z), OUTLINE / 2);
+    const open = (z: number) => between01(z, ...TRACK.opens);
+    const rail = (z: number) => 0.9 + 0.35 * Math.max(0, z - 12);
+    // Never quite zero, which would draw one stroke instead of two and make the line jump as it opens.
+    const apart = (z: number) => Math.max(0.01, 2 * middle(z) * open(z) - rail(z));
+    this.map.setPaintProperty(`${from}-core`, "line-width", by(rail));
+    this.map.setPaintProperty(`${from}-core`, "line-gap-width", by(apart));
+    if (from === "network") {
+      // The line under the pointer lies on its tracks, a little wider. Streets have none, so there it is one stroke.
+      const either = (tracks: (z: number) => number, street: (z: number) => number) => by((z) => ["case", ["get", "tracks"], tracks(z), street(z)]);
+      this.map.setPaintProperty("lit", "line-width", either((z) => rail(z) + 0.6, (z) => mixed(2, 6, between01(z, 10, 17))));
+      this.map.setPaintProperty("lit", "line-gap-width", either((z) => Math.max(0.01, apart(z) - 0.6), () => 0));
+    }
+    this.map.setPaintProperty(`${from}-bed`, "line-width", by((z) => mixed(5 + 0.6 * Math.max(0, z - 10), 2 * middle(z) + train(z) * 0.6, open(z))));
+    this.map.setPaintProperty(`${from}-core`, "line-opacity", by((z) => {
+      const muted = 0.6 - 0.15 * open(z);
+      return ["case", ["get", "painted"], mixed(muted, 0.9, between01(z, ...TRACK.painted)), muted];
+    }));
+  }
+
   private linesShown = () => !this.focus && this.shows("subway");
 
   setMe(at: { lon: number; lat: number } | null): void {
@@ -596,7 +639,8 @@ export class Scene {
         return;
       }
       const shapes = focus.trip ? [focus.trip.shape] : [...new Set(focus.lives.map((v) => v.shape))];
-      this.source("focus").setData(lines((shapes.length ? shapes.map((s) => s.map((p) => [p[0], p[1]])) : focus.route.lines).map((l) => line(l, { color: focus.route.color }))));
+      this.source("focus").setData(lines((shapes.length ? shapes.map((s) => s.map((p) => [p[0], p[1]])) : focus.route.lines).map((l) => line(l, { color: focus.route.mode === "subway" ? onTrack(focus.route.color) : focus.route.color, painted: focus.route.id in this.city.models }))));
+      this.layTrack("focus", focus.trip ? 3.4 : 1.6);
       this.drawGaps();
       this.layer.setTrail(focus.trip ? focus.trip.shape : null, focus.route.color);
       this.showPin(focus.stop);
@@ -868,8 +912,8 @@ export class Scene {
   private shrink = () => Math.max(0.6, Math.min(1, (this.map.getZoom() - 8.5) / 3.7));
 
   /** Least length and width in pixels. Vehicles grow as you zoom in, and get closer to their real proportions. */
-  private least(mode: Mode, boost = 1): [number, number] {
-    const k = Math.max(boost, 1 + Math.max(0, Math.min(1.1, (this.map.getZoom() - 14.5) * 0.75)));
+  private least(mode: Mode, boost = 1, zoom = this.map.getZoom()): [number, number] {
+    const k = Math.max(boost, 1 + Math.max(0, Math.min(1.1, (zoom - 14.5) * 0.75)));
     return [LEAST[mode][0] * k * Math.min(1.35, 1 + 0.35 * (k - 1)), LEAST[mode][1] * k];
   }
 
@@ -1011,7 +1055,7 @@ export class Scene {
       if (this.shows("subway")) {
         for (const { route, live, color } of this.trains) {
           if (!live.started) continue;
-          this.place(route, live, this.eased(live, now, dt), "subway", color, this.city.live ? 1 : 1.2, out);
+          this.place(route, live, this.eased(live, now, dt), "subway", color, this.usual, out);
         }
       }
     }
@@ -1040,7 +1084,7 @@ export class Scene {
     // Another vehicle on the same route needs no second wait.
     if (r && route !== this.lit && now - this.aim!.since >= DWELL) {
       this.lit = route;
-      const draw = (shapes: ShapePoint[][]) => this.source("lit").setData(lines([...r.lines, ...shapes.map((l) => l.map((p) => [p[0], p[1]]))].map((l) => line(l, { color: r.color }))));
+      const draw = (shapes: ShapePoint[][]) => this.source("lit").setData(lines([...r.lines, ...shapes.map((l) => l.map((p) => [p[0], p[1]]))].map((l) => line(l, { color: r.mode === "subway" ? onTrack(r.color) : r.color, tracks: r.mode === "subway" }))));
       const trains = this.trains.filter((t) => t.route === route);
       draw([...new Set(trains.map((t) => t.live.shape))]);
       // The network has one line each way, so the branches that vehicles are on now are added.
@@ -1066,7 +1110,7 @@ export class Scene {
     const real = this.path(v, d, now);
     const p = this.besideTrack(v, real.shape, real.d);
     const left = f.stopAt === null || real.shape !== v.shape ? null : f.stopAt - d;
-    this.layer.trail = left !== null && left > 5 ? { from: d, to: f.stopAt! } : null;
+    this.layer.trail = left !== null && left > 5 ? { from: d, to: f.stopAt!, right: this.seen.find((s) => s.trip === v.trip)?.right ?? 0 } : null;
     this.label(this.tag, v, d, now);
     this.tag.setLngLat([p.lon, p.lat]).addTo(this.map);
 
