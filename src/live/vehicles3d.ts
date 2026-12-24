@@ -107,6 +107,14 @@ function paintMaterial(): THREE.MeshLambertMaterial {
   return material;
 }
 
+/** Sends the GPU only the first `count` entries. The buffers have room for far more vehicles than are ever drawn, and sending all of it cost 600 kB a frame. */
+function send(attribute: THREE.BufferAttribute | null, count: number): void {
+  if (!attribute || !count) return;
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count * attribute.itemSize);
+  attribute.needsUpdate = true;
+}
+
 /** Light on the track: 1×1, its bright end at the origin, fading out along +y. */
 function glowGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -515,16 +523,12 @@ export class VehicleLayer implements CustomLayerInterface {
     }
     this.mesh.count = n;
     this.outline.count = o;
-    // Only the part in use goes to the GPU.
-    for (const attribute of o ? [this.outline.instanceMatrix, this.outline.instanceColor!] : []) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, o * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
+    send(this.outline.instanceMatrix, o);
+    send(this.outline.instanceColor, o);
     for (const mesh of [this.mesh, ...this.models.values()]) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      if (mesh !== this.mesh) mesh.geometry.getAttribute("real").needsUpdate = true;
+      send(mesh.instanceMatrix, mesh.count);
+      send(mesh.instanceColor, mesh.count);
+      if (mesh !== this.mesh) send(mesh.geometry.getAttribute("real") as THREE.InstancedBufferAttribute, mesh.count);
     }
 
     const g = Math.min(this.glows.length, MAX_GLOWS);
@@ -539,8 +543,8 @@ export class VehicleLayer implements CustomLayerInterface {
       this.glow.setColorAt(i, this.tint.set(c.color));
     }
     this.glow.count = g;
-    this.glow.instanceMatrix.needsUpdate = true;
-    if (this.glow.instanceColor) this.glow.instanceColor.needsUpdate = true;
+    send(this.glow.instanceMatrix, g);
+    send(this.glow.instanceColor, g);
 
     const position = this.points.geometry.getAttribute("position") as THREE.BufferAttribute;
     const look = this.points.geometry.getAttribute("look") as THREE.BufferAttribute;
@@ -567,7 +571,7 @@ export class VehicleLayer implements CustomLayerInterface {
       look.setXYZ(b++, at, size * wide, c.opacity);
     }
     this.points.geometry.setDrawRange(0, b);
-    position.needsUpdate = look.needsUpdate = ahead.needsUpdate = true;
+    for (const attribute of [position, look, ahead]) send(attribute, b);
 
     if (this.sky && this.glare.visible) this.placeSun(this.map, this.sky);
     if (this.clouds.visible) this.clouds.material.uniforms.time.value = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (performance.now() / 1000) % 3600;

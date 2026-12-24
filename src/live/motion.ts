@@ -47,6 +47,19 @@ export function along(shape: ShapePoint[], d: number): Place {
 }
 
 /**
+ * Point at `d` metres along a shape, moved `right` metres to the right of travel. Right is judged over `reach` metres
+ * each way, so that nothing jumps sideways where the shape turns a corner.
+ */
+export function beside(shape: ShapePoint[], d: number, right: number, reach: number): Place {
+  const p = along(shape, d);
+  if (!right) return p;
+  const a = along(shape, d - reach);
+  const b = along(shape, d + reach);
+  const turn = (towards(a.lon, a.lat, b.lon, b.lat) * Math.PI) / 180;
+  return { ...p, lon: p.lon + (Math.cos(turn) * right) / (R * Math.cos((p.lat * Math.PI) / 180)), lat: p.lat - (Math.sin(turn) * right) / R };
+}
+
+/**
  * Nearest distance along the shape to a GPS fix, searching only [from, to].
  * The window matters: loops and out-and-back routes pass the same corner twice.
  */
@@ -76,6 +89,23 @@ export interface Fix {
   t: number;
   seq: number;
 }
+
+/**
+ * How far behind (below 0) or ahead of `d` along a shape a spot on the map is. Null when it isn't near this part of the line.
+ * Looks both ways only so far, because loops and out-and-back routes pass the same corner twice.
+ */
+export function apart(shape: ShapePoint[], lon: number, lat: number, d: number): number | null {
+  const at = snap(shape, lon, lat, Math.max(0, d - 2000), d + 2000);
+  return at.off <= MAX_OFF_ROUTE ? at.d - d : null;
+}
+
+const CATCH_UP = 8;
+
+/**
+ * What is left, after some seconds, of the metres a vehicle was drawn from where it should be. One that is behind catches up
+ * quickly. One that is ahead lets its place come to it, at a walk, because vehicles don't drive backwards.
+ */
+export const lagLeft = (lag: number, seconds: number): number => (lag < 0 ? lag * Math.exp(-seconds / CATCH_UP) : Math.max(0, lag - 2 * seconds));
 
 /** A trip's expected path through time: [unix time, metres along the shape]. */
 export type Knots = [number, number][];

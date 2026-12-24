@@ -6,7 +6,8 @@ import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type Ci
 import { useFeeds, useLives, type Feeds } from "./data";
 import { detailsOf, trainSize, type Neighbour } from "./details";
 import { between, basisOf, distanceAt, metres, statusOf, timeAt, type Basis, type Gap, type Live } from "./motion";
-import { hasSchedule, MODE_COLOR, formatDistance, type Camera } from "./scene";
+import { formatDistance, hasSchedule, MODE_COLOR } from "./facts";
+import type { Camera } from "./scene";
 import { asSigned, cornerOf, headed, lettered, signOf, withoutWay, type Place } from "./stations";
 import { goBack, swap } from "./trail";
 import { go, hashOf, parseCity, parseView, type View } from "./view";
@@ -99,9 +100,11 @@ const kindOf = (r: NetworkRoute) => (r.boat ? "ferry" : KIND[r.mode]);
 /** Returns to the view the rider came from, named so they know which. `parent` is for shared links. */
 function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View }) {
   const to = from === null ? parent : parseView(from);
+  // A link can lead here from another city, whose lines and stops this one doesn't know.
+  const home = from === null ? city : parseCity(from);
   const route = to.kind === "route" || to.kind === "trip" ? routeById.get(to.route) : undefined;
   const name =
-    to.kind === "city" ? (from === null ? city : parseCity(from)).name
+    to.kind === "city" || home !== city ? home.name
     : to.kind === "stop" ? byStop.get(to.stop)?.name
     : route && (to.kind === "route" ? `${route.short} ${route.name}` : `${route.short} ${kindOf(route)}`);
   return (
@@ -564,7 +567,9 @@ export function TripPanel(p: Shared & {
     ? "Movement since its last GPS report is estimated."
     : v.gpsAt
     ? `Its last GPS report is ${ago(p.now - v.gpsAt).replace(" ago", "")} old, so this is where it should be by now.`
-    : `${v.offRoute ? "Its GPS isn't on the route right now." : `${agency} doesn't share GPS for this ${kind}.`} Its position is worked out from ${agency}'s predicted arrivals.`;
+    : v.offRoute
+    ? `Its GPS isn't on the route right now, so the map shows its last GPS report. Its stops and times are ${agency}'s predictions.`
+    : `${agency} doesn't share GPS for this ${kind}. Its position is worked out from ${agency}'s predicted arrivals.`;
   const eta = nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : null;
 
   const neighbour = (label: string, n: Neighbour | null) => n && (

@@ -13,7 +13,7 @@
     "process-live": "tsx scripts/process-live.ts",
     "build-live": "npm run process-gtfs && npm run process-live && npm test && npm run build",
     "deploy-live": "npm run build-live && wrangler deploy",
-    "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\""
+    "test": "tsx --test \"src/**/*.test.ts\" \"shared/**/*.test.ts\" \"workers/**/*.test.ts\""
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
@@ -26,6 +26,7 @@
     "jszip": "^3.10.1",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^6.23.1",
+    "protobufjs": "^8.8.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-leaflet": "^5.0.0",
