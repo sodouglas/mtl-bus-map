@@ -96,7 +96,7 @@ const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {
 type Side = [x: number, y: number];
 const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 1], [-1, 1]];
 /**
- * Pointing at a vehicle: seconds the pointer must rest before its route lights up, and how long that
+ * Pointing at a vehicle or a row: seconds the pointer must rest before its route lights up, and how long that
  * takes. Pointers often brush the wrong vehicle, so passing over one only shows its label.
  */
 const DWELL = 0.3;
@@ -106,8 +106,8 @@ const LIGHTING = 0.3;
 /** How far other vehicles fade while a route is lit, and how much of the ground's colour covers the streets and other lines. */
 const FADED = 0.4;
 const VEIL = 0.3;
-/** Pointing at a row of the panel asks for one line by name, so it waits less and fades the rest further, stations included. */
-const ROW = { dwell: 0.15, faded: 0.8, veil: 0.6, stations: 0.75 };
+/** Pointing at a row of the panel asks for one line by name, so it fades the rest further, stations included. */
+const ROW = { faded: 0.8, veil: 0.6, stations: 0.75 };
 /** The same for vehicles that "Around here" doesn't list. */
 const PASSING = 0.7;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
@@ -1061,7 +1061,7 @@ export class Scene {
     if (!on || !r) return this.showLit(false);
     // Another vehicle on the same route needs no second wait.
     if (on.route === this.lit) return this.showLit(true);
-    if (now - on.since >= (this.aim ? DWELL : ROW.dwell)) {
+    if (now - on.since >= DWELL) {
       this.lightUp(r);
       this.showLit(true);
     } else if (this.aim) this.showLit(false);
