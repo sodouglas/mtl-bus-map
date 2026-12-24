@@ -47,6 +47,19 @@ export function along(shape: ShapePoint[], d: number): Place {
 }
 
 /**
+ * Point at `d` metres along a shape, moved `right` metres to the right of travel. Right is judged over `reach` metres
+ * each way, so that nothing jumps sideways where the shape turns a corner.
+ */
+export function beside(shape: ShapePoint[], d: number, right: number, reach: number): Place {
+  const p = along(shape, d);
+  if (!right) return p;
+  const a = along(shape, d - reach);
+  const b = along(shape, d + reach);
+  const turn = (towards(a.lon, a.lat, b.lon, b.lat) * Math.PI) / 180;
+  return { ...p, lon: p.lon + (Math.cos(turn) * right) / (R * Math.cos((p.lat * Math.PI) / 180)), lat: p.lat - (Math.sin(turn) * right) / R };
+}
+
+/**
  * Nearest distance along the shape to a GPS fix, searching only [from, to].
  * The window matters: loops and out-and-back routes pass the same corner twice.
  */

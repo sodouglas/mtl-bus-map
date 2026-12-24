@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pattern, RouteFile, ShapePoint } from "../../shared/liveTypes.ts";
-import { along, apart, basisOf, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lagLeft, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
+import { along, apart, basisOf, beside, between, buildKnots, buildLive, classifyGap, distanceAt, findGaps, hasFreshGps, lagLeft, lateness, secondsOfDay, snap, statusOf } from "./motion.ts";
 
 // A street running due east for 3 km, then the same street back west.
 const LAT = 43.65;
@@ -17,6 +17,24 @@ test("along finds a point and heading", () => {
   assert.ok(Math.abs(p.lon - east(1500)) < 1e-6);
   assert.ok(Math.abs(p.bearing - 90) < 0.1);
   assert.ok(Math.abs(along(loop, 4000).bearing - 270) < 0.1);
+});
+
+test("beside keeps each direction right of travel, so opposing trains on one line pass each other", () => {
+  const out = beside(loop, 1500, 10, 50);
+  const back = beside(loop, 4500, 10, 50);
+  assert.ok(Math.abs((out.lat - LAT) * 111320 + 10) < 0.01, "eastbound is south of the line");
+  assert.ok(Math.abs((back.lat - LAT) * 111320 - 10) < 0.01, "westbound is north of it");
+  assert.deepEqual(beside(loop, 1500, 0, 50), along(loop, 1500));
+});
+
+test("beside turns a corner without jumping sideways", () => {
+  const corner: ShapePoint[] = [[LON, LAT, 0], [east(1000), LAT, 1000], [east(1000), LAT + 1000 / 111320, 2000]];
+  let was = beside(corner, 800, 20, 60);
+  for (let d = 801; d <= 1200; d++) {
+    const p = beside(corner, d, 20, 60);
+    assert.ok(Math.hypot((p.lon - was.lon) * kx, (p.lat - was.lat) * 111320) < 2, `jumped at ${d} m`);
+    was = p;
+  }
 });
 
 test("snap uses the window to pick the right pass of an out-and-back route", () => {
