@@ -6,7 +6,7 @@ import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cit
 import { arrivals, loadNetwork, loadStops, tripHeads, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
 import { findGaps, metres, type Live } from "./motion";
-import { CityPanel, type Catches, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
+import { CityPanel, RoutePanel, StopPanel, TripPanel, type Locate, type Me } from "./panels";
 import { AppearanceButton } from "./Appearance";
 import { CityPicker } from "./CityPicker";
 import { Dock } from "./Dock";
@@ -83,8 +83,8 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
   const [near, setNear] = useState<Mode[]>(["subway"]);
   /** The middle of the map while it shows a few streets, or null while it shows the city. */
   const [here, setHere] = useState<[number, number] | null>(null);
-  /** What "Around here" lists. */
-  const [catches, setCatches] = useState<Catches | null>(null);
+  /** The stops "Around here" lists first. */
+  const [catches, setCatches] = useState<string[] | null>(null);
   const [camera, setCamera] = useState<Camera>("free");
   const now = useNow();
   // Shared links to a route, stop or trip go straight to the content.
@@ -174,7 +174,7 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
   const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
   useEffect(() => scene?.setShown(mode, opened ? [...opened.routes, ...opened.outside] : null), [scene, mode, opened]);
 
-  useEffect(() => scene?.setCatches(catches && { trips: catches.trips, stops: catches.stops.flatMap((id) => byStop.get(id) ?? []) }), [scene, catches, byStop]);
+  useEffect(() => scene?.setCatches(catches && catches.flatMap((id) => byStop.get(id) ?? [])), [scene, catches, byStop]);
 
   // The main agency's buses and streetcars. The others' trains are placed by `lives`.
   const vehicles = feeds.data[`/${main.id}/vehicles`] as Snapshot<VehicleRow> | undefined;

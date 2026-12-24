@@ -106,10 +106,6 @@ const LIGHTING = 0.3;
 /** How far other vehicles fade while a route is lit, and how much of the ground's colour covers the streets and other lines. */
 const FADED = 0.4;
 const VEIL = 0.3;
-/** The same for vehicles that "Around here" doesn't list. */
-const PASSING = 0.7;
-/** How solid their numbers stay: quieter than the listed ones, still readable. */
-const PASSING_NUMBER = 0.55;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
 const REREAD = 30;
 const PATIENCE = 0.6;
@@ -124,8 +120,6 @@ interface Drawn {
   cars: Car[];
   glows: Glow[];
   bullets: Bullet[];
-  /** Numbers of vehicles that "Around here" doesn't list. They go under the others. */
-  quiet: Bullet[];
   /** The number of the vehicle under the pointer. */
   raised: Bullet[];
 }
@@ -170,8 +164,6 @@ export class Scene {
   /** While a stop is open: the routes that serve it. Other buses and streetcars step aside. */
   private serving: Set<string> | null = null;
   private inView = "";
-  /** The vehicles that "Around here" lists. The others have gone by or go elsewhere, so they fade, but keep their numbers: which vehicles are listed changes as the map moves, and numbers must not come and go. */
-  private catches: Set<string> | null = null;
   private focus: Focus | null = null;
   private camera: Camera = "free";
   private shown = new Map<string, number>();
@@ -524,12 +516,11 @@ export class Scene {
     });
   }
 
-  /** `stops` are named on the map; every other stop steps back to a faint dot. */
-  setCatches(catches: { trips: string[]; stops: Place[] } | null): void {
-    this.catches = catches && new Set(catches.trips);
+  /** The stops "Around here" lists first are named on the map; every other stop steps back to a faint dot. */
+  setCatches(catches: Place[] | null): void {
     this.whenReady(() => {
       // A station has its own label already.
-      const stops = (catches?.stops ?? []).filter((p) => !p.station);
+      const stops = (catches ?? []).filter((p) => !p.station);
       const names = new Set<string>();
       this.source("catch-stops").setData(lines(stops.map((p) => {
         const label = names.has(cornerKey(p)) ? "" : cornerOf(p);
@@ -943,20 +934,16 @@ export class Scene {
     return undefined;
   }
 
-  /** A vehicle that "Around here" doesn't list. The one pointed at always stands out. */
-  private passes = (trip: string) => !this.focus && this.catches !== null && this.aim?.trip !== trip && !this.catches.has(trip);
-
   /** The line's number at the front. Surface routes only once there is room to read them: that depends on the zoom alone. */
   private bullet(route: string, trip: string, head: string | undefined, at: { lon: number; lat: number; bearing: number }, height: number, mode: Mode, color: string, out: Drawn): Seen["badge"] {
     const { faded, lift } = this.stands(route, trip);
     const r = this.routes.get(route);
     if (!r || (this.map.getZoom() < { subway: 13, streetcar: 13.4, bus: 14.6 }[mode] && !this.focus && lift === 1)) return null;
     const round = mode === "subway";
-    const passing = !round && this.passes(trip);
     const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
-    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.boundOf(route, trip, at)?.head), color, round, night: !!r.night && color === r.color, size, opacity: (passing ? PASSING_NUMBER : 1) * (1 - faded * FADED), heading: round ? at.bearing : undefined };
+    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.boundOf(route, trip, at)?.head), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
     // The one pointed at goes over the rest.
-    (lift > 1 ? out.raised : passing ? out.quiet : out.bullets).push(bullet);
+    (lift > 1 ? out.raised : out.bullets).push(bullet);
     return { height, size };
   }
 
@@ -965,7 +952,7 @@ export class Scene {
     const now = unix();
     const dt = Math.min(1, now - this.lastFrame3d);
     this.lastFrame3d = now;
-    const out: Drawn = { cars: [], glows: [], bullets: [], quiet: [], raised: [] };
+    const out: Drawn = { cars: [], glows: [], bullets: [], raised: [] };
     const step = calm() ? 1 : dt / LIGHTING;
     this.light = Math.max(0, Math.min(1, this.light + (this.aim && this.aim.route === this.lit ? step : -step)));
     if (!this.light && this.aim?.route !== this.lit) this.lit = null;
@@ -988,17 +975,14 @@ export class Scene {
         this.face(m);
         const [lon, lat] = this.moverAt(m, now);
         const [n, len, wide, height] = this.size(m.mode, m.route);
-        const stands = this.stands(m.route, m.trip);
-        const { lift } = stands;
-        const passing = this.passes(m.trip);
-        const faded = passing ? 1 : stands.faded;
+        const { faded, lift } = this.stands(m.route, m.trip);
         const [long, slim] = this.least(m.mode, lift);
         const length = Math.max(n * len, long * mpp) * grown;
         const width = Math.max(wide, slim * mpp) * grown;
         const tall = height * Math.min(width / wide, 6);
         const turn = (m.bearing * Math.PI) / 180;
         const [dx, dy] = [(Math.sin(turn) * length) / 2 / (111320 * Math.cos((lat * Math.PI) / 180)), (Math.cos(turn) * length) / 2 / 111320];
-        const color = passing ? mix(m.color, LAYERS[this.theme].fade, PASSING) : this.fadedColor(m.color, faded);
+        const color = this.fadedColor(m.color, faded);
         // Its route's shape isn't loaded here, so a streetcar's sections stay in a straight line.
         for (let i = 0; i < n; i++) {
           const k = 1 - (2 * i + 1) / n;
@@ -1017,7 +1001,7 @@ export class Scene {
     }
     this.layer.cars = out.cars;
     this.layer.glows = out.glows;
-    this.layer.bullets = [...out.quiet, ...out.bullets, ...out.raised];
+    this.layer.bullets = [...out.bullets, ...out.raised];
     this.showHover(now);
 
     if (f && !f.trip && now - this.lastFrame > 2) {
