@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
+import type { AlertRow, LiftRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
 import { WelcomeModal } from "../components/WelcomeModal";
+import { liftAlerts } from "./access";
 import { agencyOf, CITIES, feedOf, hasTimetable, isLive, type City } from "./cities";
 import { arrivals, loadNetwork, loadStops, tripHeads, tripPaths, useFeeds, useLives, useLoaded, useNow } from "./data";
 import { LIVE_SLIDES, liveIntroSeen, rememberLiveIntro } from "./introSlides";
@@ -109,8 +110,9 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
   const ready = found && routes.length > 0;
   const alerts = useMemo(() => {
     const all = city.agencies.flatMap((a) => (feeds.data[`/${a.id}/alerts`] as Snapshot<AlertRow> | undefined)?.rows ?? []);
+    all.push(...city.agencies.flatMap((a) => liftAlerts((feeds.data[`/${a.id}/lifts`] as Snapshot<LiftRow> | undefined)?.rows ?? [], places)));
     return all.length ? all : NO_ALERTS;
-  }, [city, feeds]);
+  }, [city, feeds, places]);
   // A timetable can't know that a line has stopped. Showing its trains moving would be false.
   const lives = useMemo(() => {
     const stopped = alerts.flatMap((a) => (a[0] === "closed" ? a[2].filter((id) => hasTimetable(city, id)) : []));
@@ -348,7 +350,7 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
         ) : view.kind === "route" ? (
           <RoutePanel {...shared} route={route} dir={view.dir} lives={sameWay} all={routeLives} heads={(routeId && heads.get(routeId)) || undefined} gaps={gaps} ready={ready} />
         ) : view.kind === "stop" ? (
-          <StopPanel {...shared} place={byStop.get(view.stop) ?? null} lives={lives} ready={ready} locate={locate} />
+          <StopPanel {...shared} feeds={feeds} place={byStop.get(view.stop) ?? null} lives={lives} ready={ready} locate={locate} />
         ) : (
           <TripPanel {...shared} route={route} trip={trip} row={(feeds.data[`/${owner.id}/vehicles`] as typeof vehicles)?.rows.find((r) => r[2] === view.trip) ?? null} lives={sameWay} stopId={target} ready={ready} camera={camera} setCamera={(c) => (c === "free" ? scene?.letGo() : scene?.setCamera(c))} showLine={() => trip && scene?.showLine(trip)} locate={locate} chosen={view.stop !== null} />
         )}

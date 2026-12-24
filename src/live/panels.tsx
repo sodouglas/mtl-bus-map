@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { AlertRow, Mode, NetworkRoute, Snapshot, VehicleRow } from "../../shared/liveTypes";
+import { accessOf, reachable } from "./access";
 import { arrivalsAround, arrivalsAt, shownMinutes } from "./arrivals";
 import { ink } from "./badges";
 import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type City } from "./cities";
@@ -115,13 +116,46 @@ function Back({ parent, city, from, routeById, byStop }: Shared & { parent: View
   );
 }
 
+/** The International Symbol of Access. Only for what an agency lists as accessible. */
+const Wheelchair = ({ label }: { label?: string }) => (
+  <svg className="wheelchair" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
+    <circle cx="10" cy="3.6" r="1.6" fill="currentColor" stroke="none" />
+    <path d="M10 7.5v7h6l3 5.5M10 10.5h5M7.2 11.8a5.4 5.4 0 1 0 7.4 6.6" />
+  </svg>
+);
+
+/** Whether someone who can't use stairs can board here. What isn't known is said, never left out: silence would read as a yes. */
+function AccessNote({ city, place, alerts, feeds, now, routeById }: Shared & { place: Place; feeds: Feeds }) {
+  const a = accessOf(city, place, alerts, feeds.data, now);
+  const names = (ids: string[]) => [...new Set(ids.map((id) => agencyOf(city, id).name))].join(" and ");
+  const said = [...a.yes, ...a.no];
+  if (!said.length) return <p className="access"><span>{names(a.unknown)} {names(a.unknown).includes(" and ") ? "don't" : "doesn't"} say whether this {place.station ? "station" : "stop"} is accessible.</span></p>;
+  if (!a.yes.length) return <p className="access"><span><b>{place.station ? "Not step-free" : "Not an accessible stop"}</b><small>{names(a.no)} {names(a.no).includes(" and ") ? "list" : "lists"} it as not accessible</small></span></p>;
+  if (!place.station) return <p className="access"><Wheelchair /><span><b>Accessible stop</b>{agencyOf(city, a.yes[0]).id === "stm" && <small>Some buses can't take a wheelchair. STM's site says which.</small>}</span></p>;
+  return (
+    <div className="access">
+      <Wheelchair />
+      <div>
+        {a.broken.length > 0 && <><b className="lift-out">{a.broken.length > 1 ? "Elevators" : "Elevator"} out of service</b><ul>{a.broken.map((text) => <li key={text}>{text}</li>)}</ul></>}
+        <b>Step-free{a.broken.length > 0 && " when its elevators work"}{a.no.length || a.unknown.length ? <> for<Lines ids={a.yes} routeById={routeById} /></> : a.broken.length ? "" : " station"}</b>
+        {a.no.length > 0 && <small>Not for<Lines ids={a.no} routeById={routeById} /></small>}
+        {a.unknown.length > 0 && <small>{names(a.unknown)} doesn't say for its own trains</small>}
+        {a.broken.length > 0 ? null
+          : a.checked ? <small>No elevator reported out of service at {clock(a.checked)}</small>
+          : a.silent.length < new Set(a.yes.map((id) => agencyOf(city, id).name)).size && <small>Elevator outages can't be checked right now</small>}
+        {a.silent.length > 0 && <small>{a.silent.join(" and ")} elevator outages aren't published, so check with {a.silent.length > 1 ? "them" : "it"}</small>}
+      </div>
+    </div>
+  );
+}
+
 const URGENT = (a: AlertRow) => a[0] === "closed" || a[0] === "delay" || a[0] === "detour";
 
 /** Service alerts, worst first. Closed to one line until asked for, unless there is only one. */
 function Alerts({ list, routeById, now, showLines = false }: { list: AlertRow[]; routeById: Map<string, NetworkRoute>; now: number; showLines?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!list.length) return null;
-  const order: AlertRow[0][] = ["closed", "delay", "detour", "access", "change"];
+  const order: AlertRow[0][] = ["closed", "delay", "detour", "lift", "access", "change"];
   const sorted = [...list].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
   const routes = [...new Set(sorted.flatMap((a) => a[2]))].flatMap((id) => routeById.get(id) ?? []);
   const single = sorted.length === 1;
@@ -405,7 +439,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
           <button key={d} type="button" aria-pressed={p.dir === d} onClick={() => swap({ kind: "route", route: route.id, dir: d })}>{label(d)}</button>
         ))}
       </div>
-      <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
+      <Alerts list={p.alerts.filter((a) => a[2].includes(route.id) || (a[0] === "lift" && a[3].some((id) => p.byStop.get(id)?.routes.includes(route.id))))} routeById={p.routeById} now={p.now} />
       {!p.ready && !(live && p.missing) ? <p className="note">Finding vehicles…</p> : !p.lives.length ? <p className="note">{p.all.length ? "Nothing is running this way right now." : !live ? (closed ? "Service is interrupted, so scheduled trains aren't shown." : "No trains are scheduled right now.") : p.missing ? `Live ${agency} buses aren't available right now.` : `${agency} isn't sending current predictions for this route, so we can't show its vehicles. It may still be running.`}</p> : (
         <>
           {timed && <p className="summary">
@@ -442,7 +476,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
   );
 }
 
-export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, Live[]>; ready: boolean; locate: Locate }) {
+export function StopPanel(p: Shared & { place: Place | null; feeds: Feeds; lives: Map<string, Live[]>; ready: boolean; locate: Locate }) {
   const [message, setMessage] = useState<string | null>(null);
   const { place } = p;
   if (!place) return <p className="note">Loading stop…</p>;
@@ -456,10 +490,11 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
       <Back {...p} parent={{ kind: "city" }} />
       <h1>{place.name}</h1>
       <Lines ids={place.routes} routeById={p.routeById} />
+      <AccessNote {...p} place={place} />
       {walk !== null ? <p className="lead">About {Math.max(1, Math.round(walk / 60))} min walk from you</p> : !p.me && (
         <p className="lead"><button type="button" className="link" onClick={() => void p.locate().then(setMessage)}>Add your walking time</button>{message && ` ${message}`}</p>
       )}
-      <Alerts list={p.alerts.filter((a) => a[3].some((id) => place.platforms.includes(id)) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
+      <Alerts list={p.alerts.filter((a) => (a[0] !== "lift" && a[3].some((id) => place.platforms.includes(id))) || (a[0] === "closed" && a[2].some((id) => place.routes.includes(id))))} routeById={p.routeById} now={p.now} />
       {!p.ready && !(live && p.missing) ? <p className="note">Checking what's coming…</p> : !sorted.length ? <p className="note">{live && p.missing ? `Live ${p.city.agencies[0].name} buses aren't available right now.` : live ? "Nothing is predicted here in the live feed right now." : "No trains are scheduled here in the next 45 minutes."}</p> : (
         <ul className="list arrivals">
           {sorted.map((g) => {
@@ -620,18 +655,21 @@ export function TripPanel(p: Shared & {
         <button type="button" onClick={p.showLine}>Whole line</button>
       </div>
 
-      <Alerts list={p.alerts.filter((a) => a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
+      <Alerts list={p.alerts.filter((a) => a[0] !== "lift" && a[2].includes(route.id))} routeById={p.routeById} now={p.now} />
 
       <h2>Next stops<span>Arrives</span></h2>
       <ol className="stops">
-        {shown.map((s) => (
+        {shown.map((s) => {
+          const access = route.mode === "subway" ? reachable(p.byStop.get(s.id), route.id, s.id, p.alerts) : null;
+          return (
           <li key={`${s.id} ${s.i}`}>
             <button type="button" className="row" aria-current={s.id === stopId && p.chosen ? "true" : undefined} title="Watch it approach this stop" onClick={() => swap({ kind: "trip", route: route.id, trip: v.trip, stop: s.id })}>
-              <span className="row-main">{name(s.i)}{p.byStop.get(s.id)?.station && <Lines ids={p.byStop.get(s.id)!.routes} routeById={p.routeById} except={route.id} />}</span>
+              <span className="row-main">{name(s.i)}{p.byStop.get(s.id)?.station && <Lines ids={p.byStop.get(s.id)!.routes} routeById={p.routeById} except={route.id} />}{access === "yes" && <Wheelchair label="Step-free" />}{access === "broken" && <small className="lift-out">Elevator out of service</small>}</span>
               {s.t !== null && <span className="row-side"><b>{due(s.t - p.now)}</b>{clock(s.t)}</span>}
             </button>
           </li>
-        ))}
+          );
+        })}
       </ol>
       {more > 0 && (
         <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>

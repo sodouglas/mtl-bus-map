@@ -17,7 +17,9 @@ export interface Agency {
   /** Where its trains' positions come from. "either" is live when its feed answers, and otherwise its timetable. */
   source: "live" | "timetable" | "either";
   /** What it publishes besides arrivals. */
-  feeds: ("/vehicles" | "/alerts")[];
+  feeds: ("/vehicles" | "/alerts" | "/lifts")[];
+  /** Which of them says when an elevator is out of service. Without one, the page says that it can't tell. */
+  lifts?: "/alerts" | "/lifts";
   /** Train size, for lines that `trainOn` doesn't list. */
   train: Size;
   /** Seconds between updates on a busy day, when that is slower than the usual minute or two. Its feed only counts as interrupted after this. */
@@ -101,7 +103,7 @@ export const CITIES: Record<City["id"], City> = {
     id: "toronto", name: "Toronto", zone: "America/Toronto", live: true, nights: /^3\d\d$/, nightSigns: true, example: "Spadina", routeMap: true, trains: "S1 S2 S4 S5 S6",
     // TTC's feed leaves Line 5 out, and lists Line 6 trains with arrival times stuck on 1 December 2026 (both checked 23 December).
     planned: ["S5", "S6"],
-    agencies: [{ id: "ttc", name: "TTC", trains: "Subway", prefix: "S", source: "live", feeds: ["/vehicles", "/alerts"], train: [6, 23, 3.1, 3.6] }],
+    agencies: [{ id: "ttc", name: "TTC", trains: "Subway", prefix: "S", source: "live", feeds: ["/vehicles", "/alerts"], lifts: "/alerts", train: [6, 23, 3.1, 3.6] }],
     centre: [-79.385, 43.665], zoom: [12.2, 11.2], phoneCentre: [-79.395, 43.705], reach: 45_000,
     // Four-car trains on Sheppard. Eglinton runs two trams of five sections, Finch West one of four.
     trainOn: { S4: [4, 23, 3.1, 3.6], S5: [10, 6.16, 2.65, 3.6], S6: [4, 12.1, 2.65, 3.6] },
@@ -116,7 +118,7 @@ export const CITIES: Record<City["id"], City> = {
   montreal: {
     id: "montreal", name: "Montréal", zone: "America/Toronto", live: false, nights: /^3\d\d$/, example: "Berri", routeMap: true,
     agencies: [
-      { id: "stm", name: "STM", trains: "Metro", prefix: "S", source: "timetable", feeds: ["/vehicles", "/alerts"], train: [9, 17, 2.5, 3.6] },
+      { id: "stm", name: "STM", trains: "Metro", prefix: "S", source: "timetable", feeds: ["/vehicles", "/alerts", "/lifts"], lifts: "/lifts", train: [9, 17, 2.5, 3.6] },
       { id: "rem", name: "REM", trains: "REM", prefix: "R", source: "timetable", feeds: ["/alerts"], train: [4, 19, 2.94, 3.9], varies: true },
       { id: "exo", name: "exo", trains: "exo", prefix: "X", source: "either", feeds: ["/vehicles", "/alerts"], train: [7, 25.9, 3, 4.8], varies: true },
     ],
@@ -133,7 +135,7 @@ export const CITIES: Record<City["id"], City> = {
     // Surrey's ordinary routes are 3xx, so here only an N means night.
     id: "vancouver", name: "Vancouver", zone: "Etc/GMT+7", live: false, nights: /^N\d+$/, example: "Granville", routeMap: false,
     // Lengths vary: Expo runs trains of two to six cars, from four generations.
-    agencies: [{ id: "translink", name: "TransLink", trains: "SkyTrain, West Coast Express and SeaBus", prefix: "S", source: "timetable", feeds: ["/vehicles", "/alerts"], train: [4, 16.7, 2.65, 3.3], varies: true, slowest: 420 }],
+    agencies: [{ id: "translink", name: "TransLink", trains: "SkyTrain, West Coast Express and SeaBus", prefix: "S", source: "timetable", feeds: ["/vehicles", "/alerts"], lifts: "/alerts", train: [4, 16.7, 2.65, 3.3], varies: true, slowest: 420 }],
     centre: [-123.05, 49.235], zoom: [11.1, 9.8], phoneCentre: [-123.01, 49.225], reach: 60_000,
     // Millennium, Canada Line, West Coast Express, SeaBus.
     trainOn: { S30052: [2, 16.7, 2.65, 3.3], S13686: [2, 20.5, 3, 3.5], S6770: [7, 25.9, 3, 4.8], S6771: [1, 34, 12.5, 8] },

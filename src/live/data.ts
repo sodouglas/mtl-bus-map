@@ -10,7 +10,8 @@ import type { Place } from "./stations";
 const API: string = (import.meta.env.VITE_LIVE_API || "/api/ttc").replace(/\/ttc\/?$/, "");
 const FILES = `${import.meta.env.BASE_URL}live`;
 
-const isAlerts = (path: string) => path.endsWith("/alerts");
+/** Extras: the map is live without them, and they change slowly. */
+const isAlerts = (path: string) => path.endsWith("/alerts") || path.endsWith("/lifts");
 const ownerOf = (path: string) => path.split("/")[1] as AgencyId;
 
 const cache = new Map<string, Promise<unknown>>();
@@ -91,7 +92,9 @@ export function useFeeds(paths: string): Feeds {
         waiting.add(path);
         return;
       }
-      let wait = 20;
+      // Elevators are read every five minutes, so asking more often only spends the free plan's requests.
+      const slow = path.endsWith("/lifts") ? 300 : 60;
+      let wait = path.endsWith("/lifts") ? 60 : 20;
       try {
         const res = await fetch(`${API}${path}`, { signal: abort.signal });
         if (res.status === 501) {
@@ -103,7 +106,7 @@ export function useFeeds(paths: string): Feeds {
         if (abort.signal.aborted) return;
         setFeeds((f) => ({ ...f, data: { ...f.data, [path]: snap }, failing: isAlerts(path) ? f.failing : without(f.failing, agency) }));
         // Ask again just after the next update is due.
-        wait = isAlerts(path) ? 60 : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
+        wait = isAlerts(path) ? slow : snap.rows.length ? Math.max(10, Math.min(35, snap.t + 34 - Date.now() / 1000)) : 10;
       } catch {
         if (abort.signal.aborted) return;
         // Alerts are an extra. Without them the map is still live.
