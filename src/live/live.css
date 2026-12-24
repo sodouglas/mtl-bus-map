@@ -251,6 +251,17 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .alert + .alert { border-top: 1px solid var(--line); }
 .alert small { display: block; margin-top: 2px; color: var(--dim); font-size: 12px; }
 
+/* Whether a wheelchair can board. In plain ink: colour is only for an elevator that is out. */
+.access { display: flex; gap: 8px; margin: 10px 0; font-size: 13px; }
+.access small, .access > span:only-child { display: block; color: var(--dim); font-size: 13px; }
+.access b { color: var(--ink); font-weight: var(--medium); }
+.access ul + b { color: var(--dim); font-weight: var(--regular); }
+.access ul { margin: 2px 0 8px; padding: 0; list-style: none; }
+.access li + li { margin-top: 4px; }
+.access .wheelchair { margin-top: 1px; }
+.stops .wheelchair { margin-left: 6px; color: var(--dim); vertical-align: -3px; }
+.access .lift-out, .row-main .lift-out { color: var(--late); }
+
 /* A route's vehicles, with the gaps between them */
 .summary { display: flex; gap: 14px; margin: 12px 0 6px; font-weight: var(--medium); }
 .tabs + .strip { margin-top: 8px; }

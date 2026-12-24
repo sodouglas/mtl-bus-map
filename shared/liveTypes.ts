@@ -24,8 +24,14 @@ export interface NetworkFile {
   routes: NetworkRoute[];
 }
 
-/** [id, name, longitude, latitude, route ids] */
-export type StopRow = [string, string, number, number, string[]];
+/**
+ * Whether a wheelchair can board here, as the agency says: 1 yes, 2 no, 0 when it doesn't say. A list means yes,
+ * but only for these routes, at a station whose lines differ.
+ */
+export type Access = 0 | 1 | 2 | string[];
+
+/** [id, name, longitude, latitude, route ids, access, the agency's number for the station where its elevator status needs it] */
+export type StopRow = [string, string, number, number, string[], Access?, string?];
 
 export interface Pattern {
   shape: number;
@@ -70,9 +76,13 @@ export type TripRow = [string, string, string, Prediction[], Delay[]?];
 
 /**
  * [kind, text, route ids, stop ids, start, end]. "closed", "delay" and "detour" are happening
- * now, "change" is planned, and "access" is a broken lift or escalator. Times are unix, end 0 is open.
+ * now, "change" is planned, "lift" is an elevator out of service, and "access" is an escalator or another
+ * accessibility problem. Times are unix, end 0 is open.
  */
-export type AlertRow = ["closed" | "delay" | "detour" | "change" | "access", string, string[], string[], number, number];
+export type AlertRow = ["closed" | "delay" | "detour" | "change" | "lift" | "access", string, string[], string[], number, number];
+
+/** [route id, station number, what the agency says is wrong or ""], for each line at each station that has elevators. */
+export type LiftRow = [string, string, string];
 
 /** `t` is when the agency generated the data (unix seconds), not when we fetched it. */
 export interface Snapshot<T> {

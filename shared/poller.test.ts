@@ -109,6 +109,7 @@ test("alerts keep what affects riders now, and use our ids for subway lines", as
         { id: "4", alert: { effect: 10, informedEntity: [{ routeId: "5" }], ...text("Tell us about your experience") } },
         { id: "5", alert: { effect: 6, informedEntity: [{ routeId: "504" }], ...text("– Route change, due to construction") } },
         { id: "6", alert: { effect: 11, informedEntity: [{ stopId: "13863" }], ...text("Bloor-Yonge: Escalator out of service") } },
+        { id: "7", alert: { effect: 11, informedEntity: [{ stopId: "13760" }], ...text("Bathurst: Elevator 3B2L out of service") } },
       ],
     }),
   ).finish())));
@@ -116,7 +117,8 @@ test("alerts keep what affects riders now, and use our ids for subway lines", as
   assert.deepEqual(JSON.parse(body).rows.map((r: unknown[]) => r.slice(0, 4)), [
     ["closed", "Line 5: no service", ["S5"], []],
     ["change", "Route change, due to construction", ["504"], []],
-    ["access", "Bloor-Yonge: Escalator out of service", [], ["13863"]],
+    ["access", "Bloor-Yonge: Escalator out of service", [], ["S13863"]],
+    ["lift", "Bathurst: Elevator 3B2L out of service", [], ["S13760"]],
   ]);
 });
 
@@ -252,4 +254,26 @@ test("TransLink's buses without a bearing or GPS, and its alerts", async () => {
   const cancelled = "701 Coquitlam Central Station trip leaving Haney Place @ Bay 2 at 1:35 pm is cancelled today due to operational issue.";
   const said = await read([cancelled, "REINSTATED:  316 Scottsdale trip leaving Surrey Central Station @ Bay 7 at 2:44 pm is no longer cancelled today.", "UPDATE: 2:35 PM 50 Waterfront Station detour has cleared. Service is returning to regular route."].map((t) => alert(t, [{ routeId: "6749" }])), "/alerts");
   assert.deepEqual(said.map((r: unknown[]) => r.slice(0, 2)), [["change", cancelled]]);
+});
+
+test("STM's elevators come from its public page, without the key, and in its own words when one is out", async () => {
+  const block = (line: string, station: string, elevator: string) => `<div class="contents" id="equipment-status-${line}-${station}"><div>${elevator}</div><div><img class="w-8" alt="Escalator in service" src="/img/escalator_service_in.svg" /></div></div>`;
+  const works = '<img class="w-8" alt="Normal elevator service" src="/img/elevator_service_in.svg" />';
+  const pages: Record<string, string> = {
+    1: block("1", "10146", works) + block("1", "10138", ""),
+    2: block("2", "10146", '<img class="w-8" alt="Elevator out of service" src="/img/elevator_service_warning.svg" />'),
+    4: block("4", "10146", ""),
+    5: "",
+  };
+  const asked: (RequestInit["headers"] | undefined)[] = [];
+  const read = (key: string | undefined, page: (line: string) => string) => {
+    const get = (async (url: string, init: RequestInit) => (asked.push(init.headers), new Response(page(url.slice(-1))))) as unknown as typeof fetch;
+    return respond(new Poller(stm(key), get, () => 1_000_000), "/lifts");
+  };
+  const rows = [["S1", "10146", ""], ["S2", "10146", "Elevator out of service"]];
+  assert.deepEqual(JSON.parse((await read("secret", (line) => pages[line])).body), { t: 1_000_000, rows });
+  assert.deepEqual(JSON.parse((await read(undefined, (line) => pages[line])).body).rows, rows);
+  assert.ok(asked.length === 8 && asked.every((h) => h === undefined));
+  // A page without elevators has changed. That must not pass for "all is well".
+  assert.equal((await read("k", () => "<html>")).status, 503);
 });

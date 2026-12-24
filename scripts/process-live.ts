@@ -26,7 +26,7 @@ import JSZip from "jszip";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
-import type { Mode, NetworkFile, NetworkRoute, Pattern, RouteFile, Service, ShapePoint, StopRow } from "../shared/liveTypes.ts";
+import type { Access, Mode, NetworkFile, NetworkRoute, Pattern, RouteFile, Service, ShapePoint, StopRow } from "../shared/liveTypes.ts";
 import { snap } from "../src/live/motion.ts";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -49,6 +49,10 @@ interface Source {
   short?: (given: string, long: string) => string;
   /** What a trip's sign says about where it goes. Without it, `tidy`. */
   sign?: (head: string) => string;
+  /** Its elevator status goes by the station's number, so keep that. */
+  numbered?: boolean;
+  /** Stations the file still calls inaccessible although they have elevators by now. */
+  opened?: string[];
   /** For routes without a colour in the file. */
   color?: string;
 }
@@ -82,6 +86,9 @@ const STM: Source[] = [
     measure: true,
     // "Station Longueuil-Université de Sherbrooke -Zone B" → the name on the wall.
     tidy: (name) => name.replace(/^(Station|Ligne \d+ -) /i, "").replace(/ -Zone \w+$/, ""),
+    numbered: true,
+    // STM's own metro pages show elevators here (checked 23 December 2026).
+    opened: ["Atwater", "D'Iberville", "Outremont", "Place-Saint-Henri", "Édouard-Montpetit"],
   },
   {
     file: "stm.zip",
@@ -331,12 +338,13 @@ async function build(folder: string, sources: Source[]): Promise<void> {
       usedShapes.add(g("shape_id"));
     });
 
-    const stops = new Map<string, { name: string; lon: number; lat: number }>();
+    const stops = new Map<string, { name: string; lon: number; lat: number; access: number; number: string }>();
     // STM gives an interchange one stop per line. Riders see one station.
     const station = new Map<string, string>();
     const sameName = new Map<string, string>();
     await eachRow(zip, "stops.txt", (g) => {
-      stops.set(g("stop_id"), { name: tidy(g("stop_name")), lon: Number(g("stop_lon")), lat: Number(g("stop_lat")) });
+      const name = tidy(g("stop_name"));
+      stops.set(g("stop_id"), { name, lon: Number(g("stop_lon")), lat: Number(g("stop_lat")), access: src.opened?.includes(name) ? 1 : Number(g("wheelchair_boarding")) || 0, number: g("stop_code") });
     });
 
     const shapes = new Map<string, [number, ShapePoint][]>();
@@ -384,6 +392,9 @@ async function build(folder: string, sources: Source[]): Promise<void> {
       return i;
     };
 
+    /** What the file says of each stop, by route: an interchange kept as one stop can be accessible for one line only. */
+    const boarding = new Map<string, Map<string, number>>();
+
     type Call = [seq: number, stop: string, time: number, dist: number];
     const finish = (tripId: string, calls: Call[]) => {
       const trip = trips.get(tripId)!;
@@ -391,6 +402,11 @@ async function build(folder: string, sources: Source[]): Promise<void> {
       if (tripId in b.file.trips) throw new Error(`stop_times.txt is not grouped by trip (${tripId})`);
       calls.sort((x, y) => x[0] - y[0]);
       const start = calls[0][2];
+      for (const [, id] of calls) {
+        const at = src.prefix + (station.get(id) ?? id);
+        if (!boarding.has(at)) boarding.set(at, new Map());
+        boarding.get(at)!.set(b.file.id, stops.get(id)?.access ?? 0);
+      }
       const shape = index(b.shapeAt, b.file.shapes, trip.shape, () => {
         const pts = (shapes.get(trip.shape) ?? []).map((p) => p[1]);
         return simplify(pts, 2).map(([x, y, d]) => [+x.toFixed(6), +y.toFixed(6), Math.round(d)]);
@@ -463,9 +479,15 @@ async function build(folder: string, sources: Source[]): Promise<void> {
           let row = stopRows.get(sid);
           if (!row) stopRows.set(sid, (row = [sid, s.name, +s.lon.toFixed(6), +s.lat.toFixed(6), []]));
           if (!row[4].includes(r.id)) row[4].push(r.id);
+          if (src.numbered) row[6] = s.number;
         }
       }
       writeFileSync(join(outDir, "routes", `${r.id}.json`), JSON.stringify(b.file));
+    }
+    for (const [id, by] of boarding) {
+      const row = stopRows.get(id);
+      const said = new Set(by.values());
+      if (row) row[5] = said.size === 1 ? ([...said][0] as Access) : [...by].flatMap(([route, access]) => (access === 1 ? [route] : []));
     }
     console.log(`  ${routes.size} routes, ${trips.size} trips`);
   }

@@ -19,6 +19,10 @@ export interface Place {
   short: string;
   /** Routes at the street stops that belong to this station. */
   outside: string[];
+  /** The routes a wheelchair can and can't board here, as the agency says. Those it says nothing about are in neither. */
+  stepFree: { yes: string[]; no: string[] };
+  /** What the agency's elevator status calls it. */
+  number?: string;
   /** Where to draw it: one dot per line, since an interchange's lines can be a block apart. */
   dots: [number, number][];
 }
@@ -124,6 +128,19 @@ export function repeats(list: Place[]): Set<string> {
 
 const mean = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;
 
+/** Not saying is never the same as yes, and one platform that can't be reached is enough for a no. */
+function stepFree(rows: StopRow[]): Place["stepFree"] {
+  const no = new Set<string>();
+  const yes = new Set<string>();
+  for (const [, , , , routes, access] of rows) {
+    for (const r of routes) {
+      if (access === 1 || (Array.isArray(access) && access.includes(r))) yes.add(r);
+      else if (access) no.add(r);
+    }
+  }
+  return { yes: [...yes].filter((r) => !no.has(r)), no: [...no] };
+}
+
 export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean): { list: Place[]; byStop: Map<string, Place> } {
   const list: Place[] = [];
   const byStop = new Map<string, Place>();
@@ -134,7 +151,7 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
     // TTC cuts some names short, just before the closing bracket.
     const name = given.includes("(") && !given.includes(")") ? `${given})` : given;
     if (!routes.some(isTrain)) {
-      const place: Place = { id, name, lon, lat, routes, platforms: [id], station: false, part: null, short: name, outside: [], dots: [[lon, lat]] };
+      const place: Place = { id, name, lon, lat, routes, platforms: [id], station: false, part: null, short: name, outside: [], stepFree: stepFree([s]), dots: [[lon, lat]] };
       list.push(place);
       byStop.set(id, place);
       continue;
@@ -165,6 +182,8 @@ export function toPlaces(stops: StopRow[], isTrain: (route: string) => boolean):
         part: null,
         short: name,
         outside: [],
+        stepFree: stepFree(rows),
+        number: rows.find((r) => r[6])?.[6],
         dots,
       };
       stations.push(place);
