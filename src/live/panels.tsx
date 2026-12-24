@@ -221,7 +221,7 @@ function Around(p: Shared & { stops: Place[]; /** The list is about the rider's 
             const numbers = new Set(next.slice(0, 3).map((n) => lettered(city, route, n.v.pattern.head)));
             return (
               <li key={`${id} ${next[0].v.pattern.dir}`}>
-                <button type="button" className="row" onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
+                <button type="button" className="row" data-route={id} data-trip={next[0].v.trip} onClick={() => go({ kind: "trip", route: id, trip: next[0].v.trip, stop: next[0].stop })}>
                   <Badge route={route} number={numbers.size === 1 ? [...numbers][0] : null} />
                   <span className="row-main"><span className="to">to {heads.join(" or ")}</span><small className="from"><span>{next[0].v.scheduled && "Scheduled, "}{cornerOf(place)}</span>{away !== null && <span>{formatDistance(away)}</span>}</small></span>
                   <span className={`eta${missed ? " eta--missed" : ""}`}>{due(next[0].time - now)}{next.length > 1 && <small>then {next.slice(1, 3).map((n) => minutes(n.time - now)).join(", ")}</small>}</span>
@@ -322,7 +322,7 @@ export function CityPanel(p: Shared & {
         <ul className="list">
           {found.routes.map((r) => (
             <li key={r.id}>
-              <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
+              <button type="button" className="row" data-route={r.id} onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                 <Badge route={r} />
                 <span className="row-main">{r.name}</span>
               </button>
@@ -340,7 +340,7 @@ export function CityPanel(p: Shared & {
           <ul className="list">
             {trains.map((r) => (
               <li key={r.id}>
-                <button type="button" className="row" onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
+                <button type="button" className="row" data-route={r.id} onClick={() => go({ kind: "route", route: r.id, dir: 0 })}>
                   <Badge route={r} />
                   <span className="row-main">{r.name.replace(/^Line \d+ /, "").replace(/ Line$/, "")}{closed.has(r.id) ? <small className="closed">{isLive(p.city, r.id, p.down) ? "Part of the line is closed" : "Service is interrupted"}</small> : p.city.planned?.includes(r.id) && <small>Scheduled, not live</small>}</span>
                   <span className="row-side">{p.ready && onLine(r.id)}</span>
@@ -354,7 +354,7 @@ export function CityPanel(p: Shared & {
               <h2>Streetcars</h2>
               <div className="chips">
                 {day.filter((r) => r.mode === "streetcar").map((r) => (
-                  <button key={r.id} type="button" onClick={() => go({ kind: "route", route: r.id, dir: 0 })} aria-label={`${r.short} ${r.name}`}>
+                  <button key={r.id} type="button" data-route={r.id} onClick={() => go({ kind: "route", route: r.id, dir: 0 })} aria-label={`${r.short} ${r.name}`}>
                     <Badge route={r} />
                   </button>
                 ))}
@@ -424,7 +424,7 @@ export function RoutePanel(p: Shared & { route: NetworkRoute | null; dir: number
                       {timed && <span> · {Math.round(gap.scheduled / 60)} scheduled</span>}
                     </p>
                   )}
-                  <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: v.trip, stop: null })}>
+                  <button type="button" className="row" data-route={route.id} data-trip={v.trip} onClick={() => go({ kind: "trip", route: route.id, trip: v.trip, stop: null })}>
                     <i className={`dot${timed ? ` dot--${statusOf(v.late)}` : ""}`} style={timed ? undefined : { background: route.color }} aria-hidden />
                     <span className="row-main">{stop ? withoutWay(stop.name) : "On route"}<small>to {headed(v)}</small></span>
                     <span className="row-side">{timed ? lateText(v.late) : due(next[1] - p.now)}</span>
@@ -464,7 +464,7 @@ export function StopPanel(p: Shared & { place: Place | null; lives: Map<string, 
             const wait = g.next[0].time - p.now;
             return (
               <li key={`${g.route.id} ${g.head}`}>
-                <button type="button" className="row" onClick={() => go({ kind: "trip", route: g.route.id, trip: g.next[0].v.trip, stop: g.next[0].stop })}>
+                <button type="button" className="row" data-route={g.route.id} data-trip={g.next[0].v.trip} onClick={() => go({ kind: "trip", route: g.route.id, trip: g.next[0].v.trip, stop: g.next[0].stop })}>
                   <Sign city={p.city} route={g.route} head={g.next[0].v.pattern.head} />
                   <span className="row-main">
                     {g.head}
@@ -571,7 +571,7 @@ export function TripPanel(p: Shared & {
   const eta = nextTime !== null && nextTime - p.now >= 60 ? due(nextTime - p.now) : null;
 
   const neighbour = (label: string, n: Neighbour | null) => n && (
-    <button type="button" className="row" onClick={() => go({ kind: "trip", route: route.id, trip: n.live.trip, stop: null })}>
+    <button type="button" className="row" data-route={route.id} data-trip={n.live.trip} onClick={() => go({ kind: "trip", route: route.id, trip: n.live.trip, stop: null })}>
       <span className="row-main">{label}{headed(n.live) !== headed(v) && <small>to {headed(n.live)}</small>}</span>
       <b>{n.apart < 60 ? "<1 min" : `${Math.round(n.apart / 60)} min`}</b>
     </button>
