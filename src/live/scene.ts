@@ -96,7 +96,7 @@ const line = (coordinates: number[][], properties: GeoJSON.GeoJsonProperties = {
 type Side = [x: number, y: number];
 const SIDES: Side[] = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, -1], [1, 1], [-1, 1]];
 /**
- * Pointing at a vehicle: seconds the pointer must rest before its route lights up, and how long that
+ * Pointing at a vehicle or a row: seconds the pointer must rest before its route lights up, and how long that
  * takes. Pointers often brush the wrong vehicle, so passing over one only shows its label.
  */
 const DWELL = 0.3;
@@ -106,6 +106,8 @@ const LIGHTING = 0.3;
 /** How far other vehicles fade while a route is lit, and how much of the ground's colour covers the streets and other lines. */
 const FADED = 0.4;
 const VEIL = 0.3;
+/** Pointing at a row of the panel asks for one line by name, so it fades the rest further, stations included. */
+const ROW = { faded: 0.8, veil: 0.6, stations: 0.75 };
 /** The same for vehicles that "Around here" doesn't list. */
 const PASSING = 0.7;
 /** Seconds before a stop's times are read again, and how long its card waits for them before appearing without. */
@@ -206,6 +208,16 @@ export class Scene {
   private light = 0;
   /** The route the map's own layers show as lit. */
   private litShown: string | null = null;
+  /** The row of the panel under the pointer: its route, and its vehicle if it is about one. */
+  private row: { route: string; trip: string | null; since: number } | null = null;
+  /** How far each route stands out (0 to 1), so that going from one to the next is a fade too. */
+  private readonly standing = new Map<string, number>();
+  /** How far the fading has got from what a vehicle asks for (0) to what a row does (1). */
+  private deep = 0;
+  /** Which of the two layers holds the lit route. The other fades out with the last one. */
+  private slot: "lit-a" | "lit-b" = "lit-a";
+  /** How far each station has faded. */
+  private readonly dimmed = new Map<string, number>();
 
   constructor(container: HTMLElement, city: City, theme: Theme, sky: Sky | null) {
     this.city = city;
@@ -279,7 +291,7 @@ export class Scene {
 
   /** Milliseconds between frames while the camera rests: vehicles move at most a third of a pixel in each, unless something needs quicker answers. */
   private pace(): number {
-    if (this.hoverAt || this.layer.trail) return TICK;
+    if (this.hoverAt || this.row || this.layer.trail) return TICK;
     return Math.max(TICK, Math.min(SLOWEST, (1000 * metresPerPixel(this.map)) / 3 / TOP_SPEED));
   }
 
@@ -291,7 +303,7 @@ export class Scene {
 
   private setup(): void {
     const empty = lines([]);
-    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit", "catch-stops", "shadows"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
+    for (const id of ["network", "focus", "gaps", "stops", "focus-stops", "stations", "station-names", "pin", "lit-a", "lit-b", "catch-stops", "shadows"]) this.map.addSource(id, { type: "geojson", data: empty, promoteId: "id" });
     const wide = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b] as never;
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const look = LAYERS[this.theme];
@@ -306,17 +318,22 @@ export class Scene {
     this.map.addLayer({ id: "gaps", type: "line", source: "gaps", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["match", ["get", "kind"], "long", "#dd6b10", "#8a3ffc"], "line-width": wide(6, 16), "line-opacity": 0.75 } }, "buildings");
     // Pointing at a vehicle: a veil over every street and line, then its own route on top. Opacity fades by itself.
     this.map.addLayer({ id: "veil", type: "background", paint: { "background-color": "#000000", "background-opacity": 0, "background-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
-    this.map.addLayer({ id: "lit", type: "line", source: "lit", layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(2, 6), "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } } }, "buildings");
+    const fades = { "line-opacity": 0, "line-opacity-transition": { duration: LIGHTING * 1000 } };
+    for (const id of ["lit-a", "lit-b"]) {
+      this.map.addLayer({ id: `${id}-bed`, type: "line", source: id, filter: ["==", ["get", "mode"], "subway"], layout: round, paint: { "line-color": look.bed, "line-width": wide(6, 20), ...fades } }, "buildings");
+      this.map.addLayer({ id, type: "line", source: id, layout: round, paint: { "line-color": ["get", "color"], "line-width": wide(2, 6), ...fades } }, "buildings");
+    }
     this.map.addLayer(this.layer);
     const dot = (id: string, source: string, minzoom: number) =>
       this.map.addLayer({ id, type: "circle", source, minzoom, paint: { "circle-radius": wide(2, 6), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": 1.5 } }, "vehicles-3d");
     dot("live-stops", "stops", 15);
     dot("focus-stops", "focus-stops", 11.5);
     dot("catch-stops", "catch-stops", 13);
-    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5) } }, "vehicles-3d");
+    const left = ["-", 1, ["number", ["feature-state", "dim"], 0]] as never;
+    this.map.addLayer({ id: "stations", type: "circle", source: "stations", paint: { "circle-radius": wide(2.5, 8), "circle-color": "#ffffff", "circle-stroke-color": "#262626", "circle-stroke-width": wide(1.2, 2.5), "circle-opacity": left, "circle-stroke-opacity": left } }, "vehicles-3d");
 
     // Pointing at a stop swaps its label for a card. Fading keeps its place, so nothing else moves.
-    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, 1] as never;
+    const gone = ["case", ["boolean", ["feature-state", "gone"], false], 0, left] as never;
     const lettering = { "text-opacity": gone, "icon-opacity": gone, "text-color": look.name, "text-halo-color": look.halo, "text-halo-width": 1.3 };
     const beside = { "text-variable-anchor": ["left", "right", "top", "bottom"] as never, "text-radial-offset": 0.8, "text-justify": "auto" as const, "text-max-width": 11 };
     const stopName = (id: string, source: string, minzoom: number) =>
@@ -372,7 +389,7 @@ export class Scene {
       this.castShadows();
       if (same) return;
       const look = LAYERS[theme];
-      for (const id of ["network-bed", "focus-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
+      for (const id of ["network-bed", "focus-bed", "lit-a-bed", "lit-b-bed"]) this.map.setPaintProperty(id, "line-color", look.bed);
       for (const id of ["live-stop-names", "focus-stop-names", "catch-stop-names", "station-names"]) {
         this.map.setPaintProperty(id, "text-color", look.name);
         this.map.setPaintProperty(id, "text-halo-color", look.halo);
@@ -545,8 +562,10 @@ export class Scene {
    * can use, so unless they are asked for they grow in as the map gets close enough to tell them apart.
    */
   private presence(mode: Mode, route: string): number {
-    if (!this.shows(mode) || (this.serving && !this.serving.has(route))) return 0;
-    return this.only || this.serving ? 1 : nearness(mode, this.map.getZoom());
+    // A row lights its line from any distance, and a line without its vehicles says little.
+    const asked = this.light * this.deep * (this.standing.get(route) ?? 0);
+    if (!this.shows(mode) || (this.serving && !this.serving.has(route))) return asked;
+    return this.only || this.serving ? 1 : Math.max(asked, nearness(mode, this.map.getZoom()));
   }
 
   /** Lines on the street come and go with their vehicles, except that streetcar tracks stay as a faint hint. */
@@ -878,10 +897,12 @@ export class Scene {
 
   /** How far a vehicle has faded because another route is lit, and how much bigger it is because the pointer is on it. */
   private stands(route: string, trip: string): { faded: number; lift: number } {
-    return { faded: this.lit && route !== this.lit ? this.light : 0, lift: this.aim?.trip === trip ? 1.6 : 1 };
+    return { faded: this.light * (1 - (this.standing.get(route) ?? 0)), lift: (this.aim ?? this.row)?.trip === trip ? 1.6 : 1 };
   }
 
-  private fadedColor = (color: string, faded: number) => (faded ? mix(color, LAYERS[this.theme].fade, faded * FADED) : color);
+  private fading = () => FADED + (ROW.faded - FADED) * this.deep;
+
+  private fadedColor = (color: string, faded: number) => (faded ? mix(color, LAYERS[this.theme].fade, faded * this.fading()) : color);
 
   private place(route: string, v: Live, metresAlong: number, mode: Mode, color: string, boost: number, out: Drawn, plain = false): void {
     const [cars, len, width, height] = this.size(mode, route);
@@ -947,7 +968,7 @@ export class Scene {
     const round = mode === "subway";
     if (this.catches && !round && !this.focus && lift === 1 && !this.catches.has(trip)) return null;
     const size = (round ? 20 : 28) * (lift > 1 ? 1.3 : 1);
-    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.boundOf(route, trip, at)?.head), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * FADED, heading: round ? at.bearing : undefined };
+    const bullet: Bullet = { lon: at.lon, lat: at.lat, height, text: lettered(this.city, r, head ?? this.boundOf(route, trip, at)?.head), color, round, night: !!r.night && color === r.color, size, opacity: 1 - faded * this.fading(), heading: round ? at.bearing : undefined };
     // The one pointed at goes over the rest.
     (lift > 1 ? out.raised : out.bullets).push(bullet);
     return { height, size };
@@ -959,9 +980,7 @@ export class Scene {
     const dt = Math.min(1, now - this.lastFrame3d);
     this.lastFrame3d = now;
     const out: Drawn = { cars: [], glows: [], bullets: [], raised: [] };
-    const step = calm() ? 1 : dt / LIGHTING;
-    this.light = Math.max(0, Math.min(1, this.light + (this.aim && this.aim.route === this.lit ? step : -step)));
-    if (!this.light && this.aim?.route !== this.lit) this.lit = null;
+    const fading = this.fadeOn(calm() ? 1 : dt / LIGHTING);
     this.seen = [];
     const f = this.focus;
 
@@ -1017,41 +1036,95 @@ export class Scene {
       this.lastFrame = now;
       this.drawGaps();
     }
-    if (this.camera !== "free" || (this.light > 0 && this.light < 1)) this.map.triggerRepaint();
+    if (this.camera !== "free" || fading) this.map.triggerRepaint();
+  }
+
+  /** The panel's row under the pointer, or null. Lights its route like pointing at one of its vehicles does. */
+  setRow(row: { route: string; trip: string | null } | null): void {
+    if (row?.route === this.row?.route && row?.trip === this.row?.trip) return;
+    this.row = row && { ...row, since: unix() };
+    this.map.triggerRepaint();
   }
 
   /**
-   * Pointing at a vehicle lights its whole route and fades everything else. With a route or a
-   * vehicle already open, the map shows only that route, so there the vehicle just stands out.
+   * Pointing at a vehicle, or at a row of the panel, lights its whole route and fades everything
+   * else. With a route or a vehicle already open, the map shows only that route, so there the
+   * vehicle just stands out.
    */
   private pointAt(hit: Seen | null, now: number): void {
     const at = this.hoverAt;
     if (!hit || !at) this.aim = null;
     else if (hit.trip !== this.aim?.trip || at.dist(this.aim.at) > REST) this.aim = { trip: hit.trip, route: hit.route, at, since: now };
-    const route = this.focus ? null : (this.aim?.route ?? null);
-    const r = route === null ? undefined : this.routes.get(route);
+    if (!this.ready) return;
+    const on = this.focus ? null : (this.aim ?? this.row);
+    const r = on ? this.routes.get(on.route) : undefined;
+    if (!on || !r) return this.showLit(false);
     // Another vehicle on the same route needs no second wait.
-    if (r && route !== this.lit && now - this.aim!.since >= DWELL) {
-      this.lit = route;
-      const draw = (shapes: ShapePoint[][]) => this.source("lit").setData(lines([...r.lines, ...shapes.map((l) => l.map((p) => [p[0], p[1]]))].map((l) => line(l, { color: r.color }))));
-      const trains = this.trains.filter((t) => t.route === route);
-      draw([...new Set(trains.map((t) => t.live.shape))]);
-      // The network has one line each way, so the branches that vehicles are on now are added.
-      const running = [...this.movers.values()].filter((m) => m.route === route).map((m) => m.trip);
-      if (!trains.length) this.paths(r.id, running).then((shapes) => void (!this.gone && this.lit === route && draw(shapes)), () => undefined);
-      // Read from the map, because the ground's colour follows the theme.
-      this.map.setPaintProperty("veil", "background-color", this.map.getPaintProperty("ground", "background-color") as string);
+    if (on.route === this.lit) return this.showLit(true);
+    if (now - on.since >= DWELL) {
+      this.lightUp(r);
+      this.showLit(true);
+    } else if (this.aim) this.showLit(false);
+    // Between rows the last one stays lit, or going down the list would flicker.
+  }
+
+  private lightUp(r: NetworkRoute): void {
+    this.showLit(false);
+    this.lit = r.id;
+    if (!this.light) {
+      this.standing.set(r.id, 1);
+      this.deep = this.aim ? 0 : 1;
     }
-    this.showLit(route !== null && route === this.lit);
+    const slot = (this.slot = this.slot === "lit-a" ? "lit-b" : "lit-a");
+    const draw = (shapes: ShapePoint[][]) => this.source(slot).setData(lines([...r.lines, ...shapes.map((l) => l.map((p) => [p[0], p[1]]))].map((l) => line(l, { color: r.color, mode: r.mode }))));
+    const trains = this.trains.filter((t) => t.route === r.id);
+    draw([...new Set(trains.map((t) => t.live.shape))]);
+    // The network has one line each way, so the branches that vehicles are on now are added.
+    const running = [...this.movers.values()].filter((m) => m.route === r.id).map((m) => m.trip);
+    if (running.length && !trains.length) this.paths(r.id, running).then((shapes) => void (!this.gone && this.lit === r.id && this.slot === slot && draw(shapes)), () => undefined);
+    // Read from the map, because the ground's colour follows the theme.
+    this.map.setPaintProperty("veil", "background-color", this.map.getPaintProperty("ground", "background-color") as string);
   }
 
   private showLit(on: boolean): void {
     const shown = on ? this.lit : null;
+    // Moving between a row and a vehicle of the same route changes only how far the rest fades.
+    const veil = !on ? 0 : this.aim ? VEIL : ROW.veil;
+    if (this.map.getPaintProperty("veil", "background-opacity") !== veil) this.map.setPaintProperty("veil", "background-opacity", veil);
     if (shown === this.litShown) return;
     this.litShown = shown;
-    this.map.setPaintProperty("veil", "background-opacity", on ? VEIL : 0);
-    this.map.setPaintProperty("lit", "line-opacity", on ? 0.85 : 0);
+    for (const id of [this.slot, `${this.slot}-bed`]) this.map.setPaintProperty(id, "line-opacity", on ? 0.85 : 0);
     this.map.triggerRepaint();
+  }
+
+  /** Takes the fading of vehicles and stations one step further. True while it is under way. */
+  private fadeOn(step: number): boolean {
+    const towards = (from: number, to: number) => (from < to ? Math.min(to, from + step) : Math.max(to, from - step));
+    const was = [this.light, this.deep, ...this.standing.values()].join();
+    this.light = towards(this.light, this.litShown ? 1 : 0);
+    if (this.litShown) {
+      this.deep = towards(this.deep, this.aim ? 0 : 1);
+      if (!this.standing.has(this.litShown)) this.standing.set(this.litShown, 0);
+      for (const [route, k] of this.standing) this.standing.set(route, towards(k, route === this.litShown ? 1 : 0));
+    } else if (!this.light) {
+      this.lit = null;
+      this.standing.clear();
+    }
+    const changed = was !== [this.light, this.deep, ...this.standing.values()].join();
+    if (changed) this.dimStations();
+    return changed;
+  }
+
+  /** Feature states rather than a paint change: those can't fade one station and not another. */
+  private dimStations(): void {
+    for (const p of new Set(this.places.values())) {
+      if (!p.station) continue;
+      const stands = Math.max(0, ...[...p.routes, ...p.outside].map((id) => this.standing.get(id) ?? 0));
+      const dim = ROW.stations * this.light * this.deep * (1 - stands);
+      if (dim === (this.dimmed.get(p.id) ?? 0)) continue;
+      this.dimmed.set(p.id, dim);
+      for (const source of ["stations", "station-names"]) this.map.setFeatureState({ source, id: p.id }, { dim });
+    }
   }
 
   private follow(f: Focus, v: Live, now: number, dt: number): void {

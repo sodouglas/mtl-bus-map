@@ -317,6 +317,14 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
     return () => s.stop();
   }, [page]);
 
+  // Pointing at a row lights its line on the map, and so does reaching it with the keyboard. A finger only presses.
+  const pointAt = (at: EventTarget | null) => {
+    const row = at instanceof Element ? at.closest<HTMLElement>("[data-route]") : null;
+    scene?.setRow(row && { route: row.dataset.route!, trip: row.dataset.trip ?? null });
+  };
+  // A pressed row leaves with its page, without the pointer ever leaving it.
+  useEffect(() => scene?.setRow(null), [scene, place]);
+
   const error = network.error ?? stopFile.error ?? (broken ? "The map couldn't load. Check your connection, then reload the page." : null);
   const shared = { city, from, now, me, routeById, byStop, alerts, down, missing };
   const color = route?.color ?? "var(--ink)";
@@ -330,7 +338,9 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
         <CityPicker cities={CHOICES} city={city.id} onPick={(id) => go({ kind: "city" }, CITIES[id])} onWhole={seeAll} />
         <AppearanceButton city={city} now={now} looks={looks} />
       </header>
-      <main className={`panel${small ? " panel--small" : ""}`} ref={panel}>
+      <main className={`panel${small ? " panel--small" : ""}`} ref={panel}
+        onPointerOver={(e) => e.pointerType !== "touch" && pointAt(e.target)} onPointerLeave={() => pointAt(null)}
+        onFocus={(e) => e.target.matches(":focus-visible") && pointAt(e.target)} onBlur={() => pointAt(null)}>
         <div className="grip" aria-hidden />
         {view.kind !== "city" && (
           <button type="button" className="fold close" aria-label={`Close and return to ${city.name}`} title="Close (Esc)" onClick={close}>
