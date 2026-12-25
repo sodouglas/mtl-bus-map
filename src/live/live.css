@@ -349,6 +349,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .icon { display: grid; place-items: center; flex: none; width: 36px; height: 32px; border-radius: 6px; color: var(--dim); }
 .icon svg { width: 18px; height: 18px; stroke-width: 1.75; }
 .icon:hover { background: var(--raised); color: var(--ink); }
+/* The colour of the rider's dot: filled while the map follows it, only the sign once they look elsewhere. */
+.icon--me, .icon--me:hover { color: #2f7bff; }
+.icon--me[aria-pressed="true"] { background: #2f7bff; color: #fff; }
 .time, .status { margin-block: -4px; padding: 0 14px; line-height: 40px; color: var(--dim); border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .time b { margin-right: 4px; color: var(--ink); font-weight: var(--medium); }
 /* The only part that gives way when the bar is short of room, so the buttons always fit. */

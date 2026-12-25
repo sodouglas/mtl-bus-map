@@ -1,6 +1,7 @@
 import { useEffect, useState, type Ref } from "react";
 import { STALE_AFTER } from "./motion";
 import type { Locate } from "./panels";
+import type { Following } from "./whereabouts";
 import { zoned } from "./zone";
 
 const clock = zoned("en-CA", { hour: "numeric", minute: "2-digit" });
@@ -24,7 +25,7 @@ export function Status({ agency, source, now, asOf, failing, slowest = STALE_AFT
 }
 
 /** The bar along the bottom, there in every view. */
-export function Dock({ agency, source, now, asOf, failing, locate, needle, faceNorth, onHelp, slowest, ref }: {
+export function Dock({ agency, source, now, asOf, failing, locate, follow, following, needle, faceNorth, onHelp, slowest, ref }: {
   agency: string;
   slowest?: number;
   source: Source;
@@ -32,6 +33,9 @@ export function Dock({ agency, source, now, asOf, failing, locate, needle, faceN
   asOf: number | undefined;
   failing: boolean;
   locate: Locate;
+  /** The location button. Resolves like `locate`. */
+  follow: () => Promise<string | null>;
+  following: Following;
   /** Turned by the map directly, many times a second. */
   needle: Ref<SVGSVGElement>;
   faceNorth: () => void;
@@ -43,7 +47,7 @@ export function Dock({ agency, source, now, asOf, failing, locate, needle, faceN
 
   useEffect(() => {
     if (!message) return;
-    const id = setTimeout(() => setMessage(null), 6000);
+    const id = setTimeout(() => setMessage(null), 5000);
     return () => clearTimeout(id);
   }, [message]);
 
@@ -51,7 +55,7 @@ export function Dock({ agency, source, now, asOf, failing, locate, needle, faceN
     if (busy) return;
     setBusy(what);
     setMessage(null);
-    setMessage(await locate(what === "near" ? "nearest" : "show"));
+    setMessage(await (what === "near" ? locate("nearest") : follow()));
     setBusy(null);
   };
 
@@ -62,7 +66,7 @@ export function Dock({ agency, source, now, asOf, failing, locate, needle, faceN
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M21.5 2.5 2.8 10.2c-.9.4-.8 1.6.1 1.9l7.3 1.7 1.7 7.3c.3.9 1.5 1 1.9.1z" /></svg>
         <span>Nearest<span className="wide"> station</span></span>
       </button>
-      <button type="button" className="icon" onClick={() => void find("me")} aria-busy={busy === "me"} aria-label="Get my location" title="Get my location">
+      <button type="button" className={`icon${following === "off" ? "" : " icon--me"}`} onClick={() => void find("me")} aria-busy={busy === "me"} aria-pressed={following === "on"} aria-label="Follow my location" title={following === "on" ? "Stop following my location" : "Follow my location"}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
           <circle cx="12" cy="12" r="6.5" />
           <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import type { Following } from "../live/whereabouts";
 
 interface Props {
   /** The live map of the same city. */
   liveMap: string;
   /** Resolves to a message for the rider, or null when all is well. */
-  locate: () => Promise<string | null>;
+  follow: () => Promise<string | null>;
+  following: Following;
   zoom: (by: 1 | -1) => void;
   onHelp: () => void;
 }
@@ -12,13 +14,13 @@ interface Props {
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 /** The bar along the bottom, in the place of the live map's. */
-export function MapDock({ liveMap, locate, zoom, onHelp }: Props) {
+export function MapDock({ liveMap, follow, following, zoom, onHelp }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!message) return;
-    const id = setTimeout(() => setMessage(null), 6000);
+    const id = setTimeout(() => setMessage(null), 5000);
     return () => clearTimeout(id);
   }, [message]);
 
@@ -26,7 +28,7 @@ export function MapDock({ liveMap, locate, zoom, onHelp }: Props) {
     if (busy) return;
     setBusy(true);
     setMessage(null);
-    setMessage(await locate());
+    setMessage(await follow());
     setBusy(false);
   };
 
@@ -37,7 +39,7 @@ export function MapDock({ liveMap, locate, zoom, onHelp }: Props) {
         Live map
         <svg width="15" height="15" viewBox="0 0 24 24" {...stroke} aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
       </a>
-      <button type="button" className="icon" onClick={() => void find()} aria-busy={busy} aria-label="Get my location" title="Get my location">
+      <button type="button" className={`icon${following === "off" ? "" : " icon--me"}`} onClick={() => void find()} aria-busy={busy} aria-pressed={following === "on"} aria-label="Follow my location" title={following === "on" ? "Stop following my location" : "Follow my location"}>
         <svg viewBox="0 0 24 24" {...stroke} aria-hidden>
           <circle cx="12" cy="12" r="6.5" />
           <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />

@@ -30,7 +30,8 @@ export interface Focus {
 }
 
 export type Pick = { trip: string; route: string } | { stop: string };
-export type Camera = "watch" | "ride" | "free";
+/** What keeps the map moving: a vehicle on its way to a stop, a vehicle, the rider, or nothing. */
+export type Camera = "watch" | "ride" | "me" | "free";
 
 interface Mover {
   route: string;
@@ -83,6 +84,10 @@ const STRETCH = 4;
 /** Shortest and longest wait between frames while the camera rests, in milliseconds. Each frame redraws the whole map, which is most of what the page costs a phone's battery. */
 const TICK = 80;
 const SLOWEST = 240;
+/** Pixels. A finger that moves the map further than this wants to look elsewhere. Less is the start or end of a pinch. */
+const LET_GO = 24;
+/** Metres the map goes on, while it follows the rider, before the page is told of a new middle. */
+const NEWS = 300;
 /** Metres per second. */
 const TOP_SPEED = 20;
 const unix = () => Date.now() / 1000;
@@ -190,6 +195,11 @@ export class Scene {
   private readonly hover: maplibregl.Marker;
   private readonly card: maplibregl.Marker;
   private readonly me: maplibregl.Marker;
+  /** The rider's dot glides from one GPS fix to the next, `span` seconds long. */
+  private rider: { from: [number, number]; to: [number, number]; t0: number; span: number } | null = null;
+  /** The middle of the map that the page was last told of. */
+  private told: [number, number] | null = null;
+  private keptUpAt = 0;
   /** The stop under the pointer, and what is coming to it. */
   private over: { place: Place; since: number; asked: number; coming: Arrivals[] | null; side: Side | null } | null = null;
   /** What was last read for each stop, so pointing at it again soon has an answer at once. */
@@ -229,9 +239,13 @@ export class Scene {
     credit?.removeAttribute("open");
     this.map.on("zoom", () => this.tellNear());
     this.map.on("moveend", () => {
-      if (this.camera !== "free") return;
-      const at = this.map.unproject(this.clearMiddle());
-      this.onHere(isLocal(this.map.getZoom()) ? [at.lng, at.lat] : null);
+      if (this.camera !== "free" && this.camera !== "me") return;
+      const { lng, lat } = this.map.unproject(this.clearMiddle());
+      const at: [number, number] | null = isLocal(this.map.getZoom()) ? [lng, lat] : null;
+      // Following the rider ends a small move many times a second.
+      if (this.camera === "me" && (at && this.told ? metres(...at, ...this.told) < NEWS : at === this.told)) return;
+      this.told = at;
+      this.onHere(at);
     });
     this.map.on("rotate", () => this.onTurn(this.map.getBearing()));
 
@@ -260,22 +274,35 @@ export class Scene {
     });
     for (const ev of ["dragstart", "zoomstart", "rotatestart", "pitchstart"] as const) {
       this.map.on(ev, (e) => {
-        if ((e as { originalEvent?: unknown }).originalEvent && this.camera !== "free") this.setCamera("free");
+        if ((e as { originalEvent?: unknown }).originalEvent && this.camera !== "free" && this.camera !== "me") this.setCamera("free");
       });
     }
+    // Zooming and turning keep following the rider. Only dragging the map away from them stops it, and a pinch isn't that.
+    let grip: { x: number; y: number } | null = null;
+    this.map.on("dragstart", () => (grip = null));
+    this.map.on("drag", ({ originalEvent: e }: { originalEvent?: MouseEvent | TouchEvent }) => {
+      if (this.camera !== "me" || !e) return;
+      const at = "touches" in e ? (e.touches.length === 1 ? e.touches[0] : null) : e;
+      if (!at) return void (grip = null);
+      grip ??= { x: at.clientX, y: at.clientY };
+      if (Math.hypot(at.clientX - grip.x, at.clientY - grip.y) > LET_GO) this.setCamera("free");
+    });
+    this.map.on("movestart", ({ originalEvent: e }: { originalEvent?: unknown }) => {
+      if (this.camera === "me" && e instanceof KeyboardEvent && e.key.startsWith("Arrow") && !e.shiftKey) this.setCamera("free");
+    });
     if (matchMedia("(hover: hover)").matches) {
       this.map.on("mousemove", (e) => (this.hoverAt = e.point));
       this.map.on("mouseout", () => (this.hoverAt = null));
     }
     // City movement is slow, so it needs far fewer frames than following a vehicle. Half a tick of slack, because a frame comes a little after the tick that asked for it.
     this.timer = window.setInterval(() => {
-      if (!document.hidden && this.camera === "free" && performance.now() - this.drawnAt >= this.pace() - TICK / 2) this.map.triggerRepaint();
+      if (!document.hidden && (this.camera === "free" || this.camera === "me") && performance.now() - this.drawnAt >= this.pace() - TICK / 2) this.map.triggerRepaint();
     }, TICK);
   }
 
   /** Milliseconds between frames while the camera rests: vehicles move at most a third of a pixel in each, unless something needs quicker answers. */
   private pace(): number {
-    if (this.hoverAt || this.layer.trail) return TICK;
+    if (this.hoverAt || this.layer.trail || this.walking()) return TICK;
     return Math.max(TICK, Math.min(SLOWEST, (1000 * metresPerPixel(this.map)) / 3 / TOP_SPEED));
   }
 
@@ -380,10 +407,14 @@ export class Scene {
 
   /** What the shadows on the map were drawn for, so they are only redrawn when the view or the sun has moved. */
   private castFor = "";
+  private castAt = 0;
 
   /** Every building in view throws its shadow away from the real sun, as long as the sun is low. */
   private castShadows(): void {
     if (!this.ready || this.gone) return;
+    // While the map follows the rider, it comes to rest many times a second.
+    if (this.camera === "me" && this.castFor && performance.now() - this.castAt < 1500) return;
+    this.castAt = performance.now();
     const cast = this.map.getZoom() >= 14.5 ? (this.sky?.cast ?? 0) : 0;
     const buildings = cast ? this.map.queryRenderedFeatures({ layers: ["buildings"] }) : [];
     const { lng, lat } = this.map.getCenter();
@@ -561,8 +592,54 @@ export class Scene {
   private linesShown = () => !this.focus && this.shows("subway");
 
   setMe(at: { lon: number; lat: number } | null): void {
-    if (at) this.me.setLngLat([at.lon, at.lat]).addTo(this.map);
-    else this.me.remove();
+    if (!at) {
+      this.rider = null;
+      this.me.remove();
+      if (this.camera === "me") this.setCamera("free");
+      return;
+    }
+    const now = unix();
+    const to: [number, number] = [at.lon, at.lat];
+    const from = this.riderAt(now) ?? to;
+    // Far off, as after a tunnel, it jumps: gliding there would draw a trip nobody made.
+    const span = !this.rider || calm() || metres(...from, ...to) > 400 ? 0 : Math.max(0.2, Math.min(2, now - this.rider.t0));
+    this.rider = { from, to, t0: now, span };
+    this.me.setLngLat(this.riderAt(now)!).addTo(this.map);
+    this.map.triggerRepaint();
+  }
+
+  private riderAt(now: number): [number, number] | null {
+    const r = this.rider;
+    if (!r) return null;
+    const t = r.span ? Math.min(1, (now - r.t0) / r.span) : 1;
+    return [r.from[0] + (r.to[0] - r.from[0]) * t, r.from[1] + (r.to[1] - r.from[1]) * t];
+  }
+
+  /** Whether the rider's dot is on its way to their latest location. */
+  private walking = () => this.rider !== null && unix() - this.rider.t0 < this.rider.span + 1;
+
+  /** Keeps the rider in the middle of the clear map. Only the middle: how far they zoomed in, and which way is up, is theirs. */
+  private keepUp(): void {
+    // A gesture, or the flight to the rider, goes first.
+    if (this.camera !== "me" || !this.rider || this.map.isMoving()) return;
+    const at = this.riderAt(unix())!;
+    const [x, y] = this.clearMiddle();
+    const dot = this.map.project(at);
+    const off: [number, number] = [dot.x - x, dot.y - y];
+    const far = Math.hypot(...off);
+    const clock = performance.now();
+    if (far < 0.3) return;
+    if (far > 300) return this.toMe({});
+    // Each step redraws the map, so small ones wait for each other.
+    if (far < 3 && clock - this.keptUpAt < TICK * 0.9) return;
+    const near = calm() ? 1 : 1 - Math.exp(-Math.min(0.2, (clock - this.keptUpAt) / 1000) / 0.3);
+    this.keptUpAt = clock;
+    const centre = this.map.project(this.map.getCenter());
+    this.map.jumpTo({ center: this.map.unproject([centre.x + off[0] * near, centre.y + off[1] * near]) });
+  }
+
+  private toMe(more: maplibregl.EaseToOptions): void {
+    if (this.rider) this.glide({ center: this.rider.to, ...this.offCentre(), duration: calm() ? 0 : 1000, ...more });
   }
 
   setFocus(focus: Focus | null, stops: Place[]): void {
@@ -707,16 +784,19 @@ export class Scene {
 
   /** How the map looks now, or is about to if it is on its way somewhere. */
   look(): Omit<Look, "scroll"> {
-    const map = this.camera === "free" && this.gliding ? this.gliding.to : this.now();
+    const map = (this.camera === "free" || this.camera === "me") && this.gliding ? this.gliding.to : this.now();
     return { ...map, camera: this.camera, followZoom: this.followZoom };
   }
 
   /** Puts the map back as `look()` found it, following again if it was. */
   restore(look: Look, instantly = false): void {
-    this.setCamera(look.camera);
+    // The rider may have stopped sharing their location since.
+    this.setCamera(look.camera === "me" && !this.rider ? "free" : look.camera);
     this.followZoom = look.followZoom;
-    if (look.camera !== "free") return;
+    if (this.camera !== "free" && this.camera !== "me") return;
     const { center, zoom, pitch, bearing, padding } = look;
+    // They have moved on while something else was open.
+    if (this.camera === "me") return this.rise({ center: this.rider!.to, zoom, pitch, bearing, ...this.offCentre() }, instantly);
     this.rise({ center, zoom, pitch, bearing, padding }, instantly);
   }
 
@@ -760,6 +840,7 @@ export class Scene {
 
   /** The compass button. */
   faceNorth(): void {
+    if (this.camera === "me") return this.toMe({ bearing: 0, duration: calm() ? 0 : 700 });
     this.setCamera("free");
     this.glide({ bearing: 0, duration: calm() ? 0 : 700 });
   }
@@ -768,15 +849,24 @@ export class Scene {
     this.closeUp(stop);
   }
 
-  showMe(at: { lon: number; lat: number }): void {
-    // Wide enough to see what is a few minutes away.
-    this.closeUp(at, 14.9);
+  /** Goes to the rider and stays with them until they drag the map away or open something else. */
+  followMe(): void {
+    if (!this.rider) return;
+    this.setCamera("me");
+    // Wide enough to see what is a few minutes away, unless they are already closer.
+    const zoom = this.map.getZoom();
+    this.toMe({ zoom: isLocal(zoom) ? zoom : 14.9, pitch: CITY_ANGLE.pitch, duration: calm() ? 0 : 1400 });
   }
 
-  private closeUp(at: { lon: number; lat: number }, zoom = 15.6): void {
+  private closeUp(at: { lon: number; lat: number }): void {
     this.setCamera("free");
+    this.glide({ center: [at.lon, at.lat], zoom: 15.6, pitch: CITY_ANGLE.pitch, ...this.offCentre(), duration: calm() ? 0 : 1400 });
+  }
+
+  /** Puts a camera move's centre in the middle of the clear map. */
+  private offCentre(): { padding: maplibregl.PaddingOptions; offset: [number, number] } {
     const { top, bottom, left, right } = this.padding();
-    this.glide({ center: [at.lon, at.lat], zoom, pitch: CITY_ANGLE.pitch, padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2], duration: calm() ? 0 : 1400 });
+    return { padding: { top: 0, bottom: 0, left: 0, right: 0 }, offset: [(left - right) / 2, (top - bottom) / 2] };
   }
 
   setCamera(c: Camera): void {
@@ -1008,7 +1098,12 @@ export class Scene {
       this.lastFrame = now;
       this.drawGaps();
     }
-    if (this.camera !== "free" || (this.light > 0 && this.light < 1)) this.map.triggerRepaint();
+    if (this.rider) {
+      if (this.walking()) this.me.setLngLat(this.riderAt(now)!);
+      // Moving the camera inside a frame is not allowed, so do it just after.
+      if (this.camera === "me") queueMicrotask(() => !this.gone && this.keepUp());
+    }
+    if (this.camera === "ride" || this.camera === "watch" || (this.light > 0 && this.light < 1)) this.map.triggerRepaint();
   }
 
   /**

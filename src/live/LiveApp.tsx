@@ -16,6 +16,7 @@ import type { Camera, Focus, Scene } from "./scene";
 import { toPlaces, type Place } from "./stations";
 import { PHONE, swipeable } from "./swipe";
 import { useLooks, type Looks } from "./theme";
+import { CANT_LOCATE, keepLocating, problemOf } from "./whereabouts";
 import { cameFrom, close, moved, recall, remember, type Look } from "./trail";
 import { go, parseCity, parseView, type View } from "./view";
 import { setZone } from "./zone";
@@ -168,7 +169,6 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
 
   useEffect(() => scene?.setNetwork(routes), [scene, routes]);
   useEffect(() => scene?.setPlaces(places, byStop), [scene, places, byStop]);
-  useEffect(() => scene?.setMe(me), [scene, me]);
   // A stop the rider opens must show what serves it, even if they had picked another kind.
   const opened = view.kind === "stop" ? byStop.get(view.stop) : undefined;
   const mode = opened && !opened.routes.some((id) => routeById.get(id)?.mode === only) ? null : only;
@@ -267,20 +267,79 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
     else whole.current = close() || whole.current;
   };
 
+  /** What to say when a location is in none of this city's streets, or null when it is. */
+  const elsewhere = useCallback(
+    (at: Me) => {
+      const covers = (c: City) => metres(at.lon, at.lat, ...c.centre) <= c.reach;
+      if (covers(city)) return null;
+      const other = Object.values(CITIES).find(covers);
+      return other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${main.name} area. Search for a stop instead.`;
+    },
+    [city, main],
+  );
+
+  /** Ends the watch on the rider's location. Null while there is none. */
+  const watch = useRef<(() => void) | null>(null);
+  useEffect(() => () => watch.current?.(), []);
+  const [watching, setWatching] = useState(false);
+  const following = !watching ? "off" : camera === "me" ? "on" : "away";
+  /** The location button: follow the rider, return to them after they looked elsewhere, or stop. */
+  const follow = () =>
+    new Promise<string | null>((done) => {
+      if (!navigator.geolocation) return done(CANT_LOCATE);
+      if (!scene) return done("The map is still loading. Try again in a moment.");
+      if (following === "away") {
+        scene.followMe();
+        return done(null);
+      }
+      const end = () => {
+        watch.current?.();
+        watch.current = null;
+        setWatching(false);
+        setMe(null);
+        scene.setMe(null);
+      };
+      if (following === "on") {
+        end();
+        return done("Stopped following your location.");
+      }
+      let noted: { at: Me; t: number } | null = null;
+      watch.current = keepLocating((coords) => {
+        const at = { lon: coords.longitude, lat: coords.latitude };
+        const first = !noted;
+        const wrong = first && elsewhere(at);
+        if (wrong) {
+          end();
+          return done(wrong);
+        }
+        scene.setMe(at);
+        // The map takes every step. The lists of stops needn't: in a car they would never hold still, and each new stop asks for its times.
+        const t = performance.now();
+        if (!noted || (t - noted.t > 10_000 && metres(at.lon, at.lat, noted.at.lon, noted.at.lat) > 25)) {
+          noted = { at, t };
+          setMe(at);
+        }
+        if (!first) return;
+        setWatching(true);
+        scene.followMe();
+        done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : "Following you. Drag the map to look around.");
+      }, (message) => {
+        end();
+        done(message);
+      });
+    });
+
   const locate = useCallback<Locate>(
     (then) =>
       new Promise<string | null>((done) => {
-        if (!navigator.geolocation) return done("This browser can't share your location.");
+        if (!navigator.geolocation) return done(CANT_LOCATE);
         navigator.geolocation.getCurrentPosition(
           ({ coords }) => {
             const at = { lon: coords.longitude, lat: coords.latitude };
-            const covers = (c: City) => metres(at.lon, at.lat, ...c.centre) <= c.reach;
-            if (!covers(city)) {
-              const other = Object.values(CITIES).find(covers);
-              return done(other ? `You're near ${other.name}. Switch city to see what's around you.` : `You're outside the ${main.name} area. Search for a stop instead.`);
-            }
+            const wrong = elsewhere(at);
+            if (wrong) return done(wrong);
             setMe(at);
-            if (then === "show") scene?.showMe(at);
+            scene?.setMe(at);
             if (then === "nearest") {
               const far = (p: Place) => metres(at.lon, at.lat, p.lon, p.lat);
               const best = places.filter((p) => p.station).reduce<Place | null>((a, p) => (a && far(a) <= far(p) ? a : p), null);
@@ -288,11 +347,11 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
             }
             done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : null);
           },
-          (e) => done(e.code === e.PERMISSION_DENIED ? "Location is blocked for this site. Allow it in your browser's settings." : "Couldn't find your location. Try again."),
+          (e) => done(problemOf(e)),
           { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 },
         );
       }),
-    [city, main, scene, places],
+    [elsewhere, scene, places],
   );
 
   // A new view starts at its top, not wherever the last one was scrolled to.
@@ -356,7 +415,7 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
         )}
         </div>
       </main>
-      <Dock ref={dock} agency={owner.name} slowest={owner.slowest} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
+      <Dock ref={dock} agency={owner.name} slowest={owner.slowest} source={routeId ? (!live ? "planned" : missing ? "none" : "live") : city.live ? "live" : missing ? "planned" : feeds.data["/exo/vehicles"] && !down.includes("exo") ? "mixed+" : "mixed"} now={now} asOf={feedTime ?? vehicles?.t} failing={feeds.failing.includes(owner.id)} locate={locate} follow={follow} following={following} needle={needle} faceNorth={() => scene?.faceNorth()} onHelp={() => setIntro(true)} />
       {intro && <WelcomeModal slides={LIVE_SLIDES} onDismiss={closeIntro} note="Map data © OpenStreetMap contributors" />}
     </div>
   );

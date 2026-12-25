@@ -21,6 +21,7 @@ import { Falling } from "./live/Falling";
 import { PHONE, swipeable } from "./live/swipe";
 import { useLooks, type Looks } from "./live/theme";
 import { hashOf } from "./live/view";
+import { CANT_LOCATE, keepLocating, type Following } from "./live/whereabouts";
 import { WELCOME_DISMISSED_KEY, WELCOME_SLIDES } from "./welcomeSlides";
 
 const DEFAULT_RADIUS = 200;
@@ -72,6 +73,9 @@ export default function App() {
     lat: number;
     lng: number;
   } | null>(null);
+  const [following, setFollowing] = useState<Following>("off");
+  /** Ends the watch on the rider's location. */
+  const watch = useRef<(() => void) | null>(null);
   const panel = useRef<HTMLElement>(null);
   const swipe = useRef<ReturnType<typeof swipeable> | null>(null);
   const looks = useLooks(city.live);
@@ -148,26 +152,53 @@ export default function App() {
     setHighlightedRouteIds(new Set());
     setPinModeActive(false);
     setShowStops(false);
-    setUserLocation(null);
+    stopLocating();
   }
 
   function show(lat: number, lng: number, zoom?: number) {
     if (map) showAt(map, [lat, lng], clearMiddle(panel.current, small), { zoom });
   }
 
-  const locate = () =>
+  /** The location button: follow the rider, return to them after they looked elsewhere, or stop. */
+  const follow = () =>
     new Promise<string | null>((done) => {
-      if (!navigator.geolocation) return done("This browser can't share your location.");
-      navigator.geolocation.getCurrentPosition(
-        ({ coords }) => {
-          setUserLocation({ lat: coords.latitude, lng: coords.longitude });
-          show(coords.latitude, coords.longitude, 15);
-          done(null);
-        },
-        (e) => done(e.code === e.PERMISSION_DENIED ? "Location is blocked for this site. Allow it in your browser's settings." : "Couldn't find your location. Try again."),
-        { enableHighAccuracy: true, timeout: 10000 },
-      );
+      if (!navigator.geolocation) return done(CANT_LOCATE);
+      if (following === "on") {
+        stopLocating();
+        return done("Stopped following your location.");
+      }
+      setFollowing("on");
+      if (following === "away") return done(null);
+      let first = true;
+      watch.current = keepLocating(({ latitude: lat, longitude: lng }) => {
+        setUserLocation({ lat, lng });
+        if (first) done("Following you. Drag the map to look around.");
+        first = false;
+      }, (message) => {
+        stopLocating();
+        done(message);
+      });
     });
+
+  function stopLocating() {
+    watch.current?.();
+    watch.current = null;
+    setFollowing("off");
+    setUserLocation(null);
+  }
+
+  useEffect(() => () => watch.current?.(), []);
+  useEffect(() => {
+    if (!map) return;
+    const letGo = () => setFollowing((f) => (f === "on" ? "away" : f));
+    map.on("dragstart", letGo);
+    return () => void map.off("dragstart", letGo);
+  }, [map]);
+  useEffect(() => {
+    if (!map || !userLocation || following !== "on") return;
+    // Close enough to read the streets. Closer is the rider's choice.
+    showAt(map, userLocation, clearMiddle(panel.current, small), { zoom: Math.max(15, map.getZoom()) });
+  }, [map, userLocation, following, small]);
 
   useEffect(() => {
     if (!pinModeActive) return;
@@ -451,7 +482,7 @@ export default function App() {
           />
         </div>
       </main>
-      <MapDock liveMap={liveMap} locate={locate} zoom={(by) => map?.setZoom(map.getZoom() + by)} onHelp={() => setWelcomeOpen(true)} />
+      <MapDock liveMap={liveMap} follow={follow} following={following} zoom={(by) => map?.setZoom(map.getZoom() + by)} onHelp={() => setWelcomeOpen(true)} />
       {welcomeOpen && <WelcomeModal slides={WELCOME_SLIDES} onDismiss={dismissWelcome} note="Map data © OpenStreetMap contributors" />}
     </div>
   );
