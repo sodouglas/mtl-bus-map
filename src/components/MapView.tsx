@@ -34,7 +34,7 @@ interface Props {
   /** The map itself, once it exists. */
   map: L.Map | null;
   onMap: (map: L.Map | null) => void;
-  /** Last GPS fix from the location button; shown as a dot on the map. */
+  /** Where the rider is, once they press the location button; shown as a dot on the map. */
   userLocation?: { lat: number; lng: number } | null;
 }
 

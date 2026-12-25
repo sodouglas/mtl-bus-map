@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { NetworkFile, RouteFile, ShapePoint, Snapshot, StopRow, TripRow, VehicleRow } from "../../shared/liveTypes";
 import { arrivalsAt, type Arrivals } from "./arrivals";
 import { agencyOf, feedOf, hasTimetable, isLive, isNight, type AgencyId, type City } from "./cities";
@@ -80,8 +80,11 @@ const including = (list: AgencyId[], id: AgencyId) => (list.includes(id) ? list 
 /** Polls our own API (never the agency) while the tab is visible. `paths` is a space-separated list. */
 export function useFeeds(paths: string): Feeds {
   const [feeds, setFeeds] = useState<Feeds>({ data: {}, failing: [], missing: [] });
+  /** When to ask for each path again. Someone moving gets new routes often, and that must not ask for all the others again. */
+  const due = useRef(new Map<string, number>());
 
   useEffect(() => {
+    const next = due.current;
     const abort = new AbortController();
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const waiting = new Set<string>();
@@ -112,21 +115,25 @@ export function useFeeds(paths: string): Feeds {
         // Alerts are an extra. Without them the map is still live.
         if (!isAlerts(path)) setFeeds((f) => ({ ...f, failing: including(f.failing, agency) }));
       }
+      next.set(path, Date.now() + wait * 1000);
+      later(path);
+    };
+    const later = (path: string) => {
       const id = setTimeout(() => {
         timers.delete(id);
         void poll(path);
-      }, wait * 1000);
+      }, Math.max(0, (next.get(path) ?? 0) - Date.now()));
       timers.add(id);
     };
 
     const resume = () => {
       if (document.hidden) return;
-      const due = [...waiting];
+      const late = [...waiting];
       waiting.clear();
-      due.forEach((p) => void poll(p));
+      late.forEach((p) => void poll(p));
     };
     document.addEventListener("visibilitychange", resume);
-    for (const p of paths.split(" ").filter(Boolean)) void poll(p);
+    for (const p of paths.split(" ").filter(Boolean)) later(p);
     return () => {
       abort.abort();
       timers.forEach(clearTimeout);

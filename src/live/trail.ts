@@ -13,7 +13,7 @@ export interface Look {
   pitch: number;
   bearing: number;
   padding: { top: number; bottom: number; left: number; right: number };
-  camera: "watch" | "ride" | "free";
+  camera: "watch" | "ride" | "me" | "free";
   followZoom: number;
   scroll: number;
 }

@@ -20,7 +20,7 @@ export interface Me {
 }
 
 /** Resolves to a message for the rider, or null when all is well. */
-export type Locate = (then?: "show" | "nearest") => Promise<string | null>;
+export type Locate = (then?: "nearest") => Promise<string | null>;
 
 interface Shared {
   city: City;
