@@ -209,20 +209,14 @@ const LONG_ENOUGH = 3;
 /** How many rows have their stop named on the map. More would cover it in names. */
 const MARKED = 4;
 
-/** What "Around here" lists, for the map to mark. */
-export interface Catches {
-  trips: string[];
-  stops: string[];
-}
-
 /** What can be caught around the middle of the map. `stops` are nearest first. */
-function Around(p: Shared & { stops: Place[]; /** The list is about the rider's own spot, not a place they are looking at from afar. */ mine: boolean; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (c: Catches | null) => void }) {
+function Around(p: Shared & { stops: Place[]; /** The list is about the rider's own spot, not a place they are looking at from afar. */ mine: boolean; lives: Map<string, Live[]>; feeds: Feeds; only: Mode | null; ready: boolean; onCatches: (stops: string[] | null) => void }) {
   const { city, now, me } = p;
   const wanted = (id: string) => {
     const r = p.routeById.get(id);
     return r && (!p.only || r.mode === p.only);
   };
-  // The city view already follows the trains. Asked for even while folded, because the map marks what is listed.
+  // The city view already follows the trains. Asked for even while folded, because the map names the listed stops.
   const street = [...new Set(p.stops.flatMap((s) => s.routes))].filter((id) => wanted(id) && p.routeById.get(id)!.mode !== "subway").slice(0, MOST_ROUTES);
   const ids = p.missing ? "" : street.join(" ");
   const own = useFeeds(ids && ids.split(" ").map((id) => feedOf(city, id)).join(" "));
@@ -235,11 +229,10 @@ function Around(p: Shared & { stops: Place[]; /** The list is about the rider's 
   // Exploring somewhere else, how far it is from the rider doesn't matter: nothing is out of reach.
   const awayFrom = (s: Place) => (me && p.mine ? metres(me.lon, me.lat, s.lon, s.lat) : null);
   const rows = arrivalsAround(p.stops, all, now, (s) => walkSeconds(awayFrom(s) ?? 0)).slice(0, 14);
-  // The map marks the same vehicles and stops. Told only when they change, not every second.
+  // The map names the same stops. Told only when they change, not every second.
   const { onCatches } = p;
-  const trips = rows.flatMap((r) => (r.missed ? [] : r.next.slice(0, 2).map((n) => n.v.trip))).sort().join(" ");
   const stops = [...new Set(rows.filter((r) => !r.missed).slice(0, MARKED).map((r) => r.place.id))].sort().join(" ");
-  useEffect(() => onCatches(trips ? { trips: trips.split(" "), stops: stops.split(" ") } : null), [onCatches, trips, stops]);
+  useEffect(() => onCatches(stops ? stops.split(" ") : null), [onCatches, stops]);
   useEffect(() => () => onCatches(null), [onCatches]);
   const done = (ready && p.ready) || now - asked.at > LONG_ENOUGH;
 
@@ -280,7 +273,7 @@ export function CityPanel(p: Shared & {
   /** The middle of the map while it shows a few streets, or null while it shows the city. */
   here: [number, number] | null;
   feeds: Feeds;
-  onCatches: (c: Catches | null) => void;
+  onCatches: (stops: string[] | null) => void;
   only: Mode | null;
   setOnly: (m: Mode | null) => void;
   query: string;
