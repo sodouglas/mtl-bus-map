@@ -47,7 +47,7 @@ export function Dock({ agency, source, now, asOf, failing, locate, follow, follo
 
   useEffect(() => {
     if (!message) return;
-    const id = setTimeout(() => setMessage(null), 6000);
+    const id = setTimeout(() => setMessage(null), 5000);
     return () => clearTimeout(id);
   }, [message]);
 

@@ -20,7 +20,7 @@ export function MapDock({ liveMap, follow, following, zoom, onHelp }: Props) {
 
   useEffect(() => {
     if (!message) return;
-    const id = setTimeout(() => setMessage(null), 6000);
+    const id = setTimeout(() => setMessage(null), 5000);
     return () => clearTimeout(id);
   }, [message]);
 
