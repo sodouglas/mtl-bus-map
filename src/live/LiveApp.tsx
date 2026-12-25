@@ -322,7 +322,7 @@ function CityApp({ city, view, from, lookRef, looks }: Opened & { lookRef: RefOb
         if (!first) return;
         setWatching(true);
         scene.followMe();
-        done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : "Following you. Drag the map to look around.");
+        done(coords.accuracy > 500 ? `Your location is only accurate to about ${formatDistance(coords.accuracy)}.` : null);
       }, (message) => {
         end();
         done(message);

@@ -172,7 +172,7 @@ export default function App() {
       let first = true;
       watch.current = keepLocating(({ latitude: lat, longitude: lng }) => {
         setUserLocation({ lat, lng });
-        if (first) done("Following you. Drag the map to look around.");
+        if (first) done(null);
         first = false;
       }, (message) => {
         stopLocating();
